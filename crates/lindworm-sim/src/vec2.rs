@@ -26,25 +26,33 @@ impl Vec2 {
         Vec2 { x, y }
     }
 
-    /// Squared length with 32 bits after the point. It is kept in 64 bits
-    /// because it overflows `Fx` once the length passes 181.
-    pub fn length_squared(self) -> u64 {
-        let x = u64::from(self.x.raw().unsigned_abs());
-        let y = u64::from(self.y.raw().unsigned_abs());
-        x * x + y * y
+    /// Squared length with 32 bits after the point. It is kept in 128 bits, because it does
+    /// not fit in `Fx` once the length passes 46,340.
+    pub fn length_squared(self) -> u128 {
+        let square = |part: Fx| {
+            let part = u128::from(part.raw().unsigned_abs());
+            part * part
+        };
+        square(self.x) + square(self.y)
     }
 
     /// Length, rounded down.
     #[track_caller]
     pub fn length(self) -> Fx {
-        // The root of a u64 is below 2^32, so the cast cannot lose anything.
-        narrow(self.length_squared().isqrt() as i64, "vector length")
+        let square = self.length_squared();
+        // The root of 64 bits is much quicker to find. Neither cast can lose anything, because
+        // the longest vector is shorter than 2^48.
+        let root = match u64::try_from(square) {
+            Ok(square) => square.isqrt() as i64,
+            Err(_) => square.isqrt() as i64,
+        };
+        narrow(root, "vector length")
     }
 
     /// True if the two points are at most `distance` apart.
     #[track_caller]
     pub fn is_within(self, distance: Fx, other: Vec2) -> bool {
-        let distance = u64::from(distance.raw().unsigned_abs());
+        let distance = u128::from(distance.raw().unsigned_abs());
         (self - other).length_squared() <= distance * distance
     }
 
@@ -80,7 +88,11 @@ impl Vec2 {
 
     /// The direction it points in. A zero vector points along positive `x`.
     pub fn angle(self) -> Angle {
-        let (x, y) = (i64::from(self.x.raw()), i64::from(self.y.raw()));
+        // The product with a direction of a very long vector would not fit. Leaving out the
+        // lowest bit of it changes no angle.
+        let is_long = self.x.raw().unsigned_abs().max(self.y.raw().unsigned_abs()) >> 46 != 0;
+        let part = |part: Fx| if is_long { part.raw() >> 1 } else { part.raw() };
+        let (x, y) = (part(self.x), part(self.y));
         // Turn it into the first quarter, then halve the range that is left.
         let (quarter, along, up) = if x > 0 && y >= 0 {
             (0, x, y)
@@ -97,7 +109,7 @@ impl Vec2 {
         for bit in (0..14).rev() {
             let further = angle | 1 << bit;
             let direction = Angle::from_raw(further).direction();
-            if up * i64::from(direction.x.raw()) >= along * i64::from(direction.y.raw()) {
+            if up * direction.x.raw() >= along * direction.y.raw() {
                 angle = further;
             }
         }
@@ -197,7 +209,8 @@ mod tests {
     fn length_works_far_beyond_the_range_of_a_squared_fx() {
         assert_eq!(vec2(3, -4).length(), Fx::int(5));
         assert_eq!(vec2(12_000, 16_000).length(), Fx::int(20_000));
-        assert_eq!(Vec2::new(Fx::MIN, Fx::MIN).length_squared(), 1 << 63);
+        assert_eq!(vec2(1_200_000_000, 1_600_000_000).length(), Fx::int(2_000_000_000));
+        assert_eq!(Vec2::new(Fx::MIN, Fx::MIN).length_squared(), 1 << 95);
     }
 
     #[test]
@@ -225,7 +238,11 @@ mod tests {
             let long = Angle::from_raw(raw).direction() * Fx::int(200);
             let off = long.angle().raw().wrapping_sub(raw) as i16;
             assert!(off.abs() <= 3, "{raw} came back as {}", long.angle().raw());
+            let longest = Angle::from_raw(raw).direction() * Fx::int(i32::MAX);
+            let off = longest.angle().raw().wrapping_sub(raw) as i16;
+            assert!(off.abs() <= 3, "{raw} came back as {}", longest.angle().raw());
         }
+        assert_eq!(Vec2::new(Fx::MIN, Fx::MIN).angle().raw(), 0xA000);
     }
 
     #[test]
@@ -234,6 +251,20 @@ mod tests {
         assert_eq!(
             Vec2::new(Fx::int(3), Fx::ONE).turned_by(quarter),
             Vec2::new(-Fx::ONE, Fx::int(3))
+        );
+    }
+
+    /// The planted fault `dot-product-of-two-vectors-subtracts` is noticed here.
+    #[test]
+    fn the_dot_product_adds_the_parts() {
+        let dot = |a: Vec2, b: Vec2| a.dot(b);
+        assert_eq!(
+            dot(Vec2::new(Fx::int(1), Fx::int(2)), Vec2::new(Fx::int(3), Fx::int(4))),
+            Fx::int(11)
+        );
+        assert_eq!(
+            dot(Vec2::new(Fx::int(-2), Fx::int(5)), Vec2::new(Fx::int(4), Fx::int(-1))),
+            Fx::int(-13)
         );
     }
 }

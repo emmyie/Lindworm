@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use lindworm_app::sound::{self, Sound, Speakers, Start, Tone};
+use lindworm_app::sound::{self, Effects, Sound, Speakers, Start, Tone};
 use lindworm_link::{Heard, Soundscape};
 use lindworm_world::TICKS_PER_SECOND;
 
@@ -8,11 +8,18 @@ use lindworm_world::TICKS_PER_SECOND;
 const MUSIC_FADE: f32 = 1.0;
 /// Everything else that ends early fades quickly, so that it does not click.
 const FADE: f32 = 0.05;
-/// What is quieter than this cannot be heard.
+/// What is quieter than this cannot be heard, and gets no voice of its own:
+/// a world full of humming machines then costs only what can be heard.
 const SILENT: f32 = 0.001;
+
+/// Whether a sound is loud enough to be worth mixing.
+fn is_heard(volume: f32) -> bool {
+    volume > SILENT
+}
 /// Rules can ask for any volume, but nobody should be hurt by it.
 const LOUDEST: f32 = 4.0;
-const AS_IT_IS: Heard = Heard { file: String::new(), volume: 1.0, pan: 0.0, pitch: 1.0 };
+const AS_IT_IS: Heard =
+    Heard { file: String::new(), group: String::new(), volume: 1.0, pan: 0.0, pitch: 1.0 };
 
 /// Plays what there is to hear in a game.
 pub struct SoundPlayer {
@@ -26,6 +33,10 @@ pub struct SoundPlayer {
     /// A sound that is only tried out in the editor.
     sample: Option<Voice>,
     last_number: u64,
+    /// The bus of each group of sounds. The two that most games have are there from the
+    /// start, so that their effects are in place before anything is heard on them. A file
+    /// that is tried out is on bus 0, which is left as it is.
+    buses: BTreeMap<String, u32>,
 }
 
 struct Voice {
@@ -42,6 +53,7 @@ impl Default for SoundPlayer {
             going: BTreeMap::new(),
             sample: None,
             last_number: 0,
+            buses: BTreeMap::from([("effects".to_owned(), 1), ("music".to_owned(), 2)]),
         }
     }
 }
@@ -83,6 +95,8 @@ impl SoundPlayer {
     /// tick, in order.
     pub fn hear(&mut self, now: &Soundscape) {
         if now.played.is_empty() && now.going.is_empty() && self.going.is_empty() {
+            // So that the next sound finds its bus as it should be.
+            self.set_effects(now);
             return;
         }
         if !self.speakers.get_or_insert_with(Speakers::open).are_ready() {
@@ -90,15 +104,33 @@ impl SoundPlayer {
         }
         let had_music = self.going.contains_key(&None);
         self.end_what_is_over(now);
+        self.set_effects(now);
         for heard in loudest(&now.played) {
-            self.start(heard, Start::default());
+            // As with what goes on, only what can be heard gets a voice: at a master
+            // volume of nothing, not even a one-shot does.
+            if !is_heard(heard.volume.clamp(0.0, LOUDEST) * self.volume) {
+                continue;
+            }
+            let bus = self.bus(&heard.group);
+            self.start(heard, Start { bus, ..Start::default() });
         }
         for going in &now.going {
             let tone = self.tone(&going.heard);
-            if let (Some(voice), Some(speakers)) =
-                (self.going.get(&going.object), &mut self.speakers)
-            {
-                speakers.change(voice.number, tone);
+            let number = self.going.get(&going.object).map(|voice| voice.number);
+            if let (Some(number), Some(speakers)) = (number, &mut self.speakers) {
+                if is_heard(tone.volume) {
+                    speakers.change(number, tone);
+                } else {
+                    // Out of earshot: it stops being mixed. If it comes near
+                    // again, it starts where it would be by then.
+                    speakers.stop(number, FADE);
+                    self.going.remove(&going.object);
+                }
+                continue;
+            }
+            // Only what can be heard gets a voice, so that a world full of
+            // humming machines costs only what is near enough to hear.
+            if !is_heard(tone.volume) {
                 continue;
             }
             // Something that has been going on for a while is not at its start, for
@@ -110,11 +142,34 @@ impl SoundPlayer {
                 0 | 1 => 0.0,
                 _ => FADE,
             };
-            let start = Start { repeats: true, age, fade };
+            let bus = self.bus(&going.heard.group);
+            let start = Start { repeats: true, age, fade, bus };
             if let Some(voice) = self.start(&going.heard, start) {
                 self.going.insert(going.object, voice);
             }
         }
+    }
+
+    /// Gives each group of sounds what happens to it now, before anything new is heard.
+    fn set_effects(&mut self, now: &Soundscape) {
+        let going = now.going.iter().map(|going| &going.heard);
+        let named = now.effects.iter().map(|(group, _)| group);
+        for group in now.played.iter().chain(going).map(|heard| &heard.group).chain(named) {
+            self.bus(group);
+        }
+        let Some(speakers) = &mut self.speakers else { return };
+        for (group, bus) in &self.buses {
+            speakers.set_effects(*bus, effects_of(now, group));
+        }
+    }
+
+    fn bus(&mut self, group: &str) -> u32 {
+        if let Some(bus) = self.buses.get(group) {
+            return *bus;
+        }
+        let bus = self.buses.len() as u32 + 1;
+        self.buses.insert(group.to_owned(), bus);
+        bus
     }
 
     fn end_what_is_over(&mut self, now: &Soundscape) {
@@ -190,11 +245,27 @@ impl SoundPlayer {
     }
 }
 
+/// What happens to a group of sounds: the most of what is said for it and for all of them.
+fn effects_of(now: &Soundscape, group: &str) -> Effects {
+    let said = now.effects.iter().filter(|(name, _)| name == group || name == "all");
+    said.fold(Effects::default(), |most, (_, effects)| {
+        let hall = if effects.hall > most.hall { effects.hall_size } else { most.hall_size };
+        let after = if effects.echo > most.echo { effects.echo_after } else { most.echo_after };
+        Effects {
+            dull: most.dull.max(effects.dull),
+            hall: most.hall.max(effects.hall),
+            hall_size: hall,
+            echo: most.echo.max(effects.echo),
+            echo_after: after,
+        }
+    })
+}
+
 /// The same sound many times at once is only louder. When ten things break in one
 /// tick, one of them is enough.
 fn loudest(played: &[Heard]) -> Vec<&Heard> {
     let mut found: Vec<&Heard> = Vec::new();
-    for heard in played.iter().filter(|heard| heard.volume > SILENT) {
+    for heard in played.iter().filter(|heard| is_heard(heard.volume)) {
         match found.iter_mut().find(|known| known.file == heard.file) {
             Some(known) if known.volume >= heard.volume => {}
             Some(known) => *known = heard,
@@ -210,8 +281,7 @@ mod tests {
 
     #[test]
     fn the_same_sound_is_heard_once_per_tick() {
-        let heard =
-            |file: &str, volume| Heard { file: file.to_owned(), volume, pan: 0.0, pitch: 1.0 };
+        let heard = |file: &str, volume| Heard { file: file.to_owned(), volume, ..AS_IT_IS };
         let played = [
             heard("hit.wav", 0.2),
             heard("jump.wav", 1.0),
@@ -225,10 +295,41 @@ mod tests {
     }
 
     #[test]
+    fn a_group_gets_what_is_said_for_it_and_for_all() {
+        let effects = |dull, hall, hall_size| lindworm_link::Effects {
+            dull,
+            hall,
+            hall_size,
+            echo: 0.0,
+            echo_after: 0.3,
+        };
+        let now = Soundscape {
+            effects: vec![
+                ("all".to_owned(), effects(0.5, 0.2, 0.9)),
+                ("effects".to_owned(), effects(0.1, 0.6, 0.4)),
+            ],
+            ..Soundscape::default()
+        };
+        let of = effects_of(&now, "effects");
+        assert_eq!((of.dull, of.hall, of.hall_size), (0.5, 0.6, 0.4));
+        let of = effects_of(&now, "music");
+        assert_eq!((of.dull, of.hall, of.hall_size), (0.5, 0.2, 0.9));
+    }
+
+    #[test]
+    fn what_cannot_be_heard_gets_no_voice() {
+        assert!(!is_heard(0.0));
+        assert!(!is_heard(SILENT));
+        assert!(is_heard(0.01));
+        assert!(is_heard(1.0));
+    }
+
+    #[test]
     fn a_sound_comes_from_where_it_is() {
         let mut player = SoundPlayer::default();
         player.set_volume(0.5);
-        let heard = Heard { file: "hit.wav".to_owned(), volume: 0.8, pan: -0.6, pitch: 1.5 };
+        let heard = Heard { file: "hit.wav".to_owned(), volume: 0.8, pan: -0.6, ..AS_IT_IS };
+        let heard = Heard { pitch: 1.5, ..heard };
         let tone = player.tone(&heard);
         assert_eq!((tone.volume, tone.pan, tone.pitch), (0.4, -0.6, 1.5));
     }

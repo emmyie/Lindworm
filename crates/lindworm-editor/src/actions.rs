@@ -35,6 +35,7 @@ pub enum Action {
     ShowFolder,
     UndoUpgrade,
     AddFiles,
+    ReadMapAgain,
     NewScene,
     CloseProject,
     Quit,
@@ -81,6 +82,7 @@ pub enum Action {
     ShowScene,
     ShowCode,
     ShowInput,
+    ShowData,
     ShowPlay,
     Search,
     Snap,
@@ -177,7 +179,8 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::Save, "Save", Some(Icon::Save), Menu::Project, command('s')),
     info(Action::Export, "Export", Some(Icon::Export), Menu::Project, command('e')),
     info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
-    info(Action::AddFiles, "Add pictures, sounds or fonts", Some(Icon::Image), Menu::Project, NO_KEY),
+    info(Action::AddFiles, "Add pictures, sounds, fonts or maps", Some(Icon::Image), Menu::Project, NO_KEY),
+    info(Action::ReadMapAgain, "Read the map again", None, Menu::Project, NO_KEY),
     info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
     info(Action::UndoUpgrade, "Undo upgrade", None, Menu::Project, NO_KEY),
     info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
@@ -224,6 +227,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::ShowScene, "Show scene", Some(Icon::Shapes), Menu::View, key(KeyCode::F1)),
     info(Action::ShowCode, "Show code", Some(Icon::Code), Menu::View, key(KeyCode::F3)),
     info(Action::ShowInput, "Show input", Some(Icon::Keyboard), Menu::View, key(KeyCode::F8)),
+    info(Action::ShowData, "Show data", Some(Icon::Table), Menu::View, key(KeyCode::F10)),
     info(Action::ShowPlay, "Show game", Some(Icon::Rewind), Menu::View, key(KeyCode::F4)),
     info(Action::Search, "Search for anything", Some(Icon::Search), Menu::View, command('p')),
     info(Action::Snap, "Snap to grid", Some(Icon::Snap), Menu::View, letter('n')),
@@ -346,6 +350,7 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
     match action {
         Action::Undo => workspace.document.next_undo().is_some(),
         Action::Redo => workspace.document.next_redo().is_some(),
+        Action::ReadMapAgain => workspace.map_of_scene().is_some(),
         Action::Cut | Action::Copy | Action::Duplicate | Action::Delete | Action::Rename => {
             match workspace.subject() {
                 Subject::Nothing => false,
@@ -361,9 +366,8 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         Action::AddComponent | Action::Hide | Action::Lock => has_selection,
         Action::ToolPaint => painting::any_map(workspace).is_some(),
         Action::Erase => workspace.tool == Tool::Paint,
-        Action::FlipTiles | Action::TurnTiles => {
-            workspace.tool == Tool::Paint && painting::has_stamp(workspace)
-        }
+        Action::FlipTiles => workspace.tool == Tool::Paint && painting::has_stamp(workspace),
+        Action::TurnTiles => workspace.tool == Tool::Paint && painting::can_turn(workspace),
         Action::AddInside | Action::MakeScene => workspace.selection.len() == 1,
         Action::Unlink => {
             workspace.selection.len() == 1
@@ -521,6 +525,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::Save => _ = workspace.save(),
         Action::Export => workspace.view.dialogs.open(Dialog::Export),
         Action::AddFiles => workspace.browse_for_files(None),
+        Action::ReadMapAgain => workspace.read_map_again(),
         Action::ShowFolder => {
             let folder = workspace.folder.root().to_owned();
             open_elsewhere(workspace, &folder);
@@ -702,6 +707,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             }
         }
         Action::ShowInput => show(workspace, Screen::Input),
+        Action::ShowData => show(workspace, Screen::Data),
         Action::ShowPlay => show(workspace, Screen::Play),
         Action::Search => workspace.view.dialogs.open(Dialog::Search(Search::default())),
         Action::Snap => workspace.snap = !workspace.snap,
@@ -776,7 +782,7 @@ pub fn stop(workspace: &mut Workspace) {
     workspace.run.stop();
     // Whoever tries out keys goes on with those.
     let next = match workspace.screen {
-        Screen::Input => Screen::Input,
+        Screen::Input | Screen::Data => workspace.screen,
         _ => Screen::Scene,
     };
     show(workspace, next);

@@ -64,15 +64,15 @@ The shortest time is no time
 test: -p lindworm-world --lib timer::tests::every_time_is_some_ticks
 @ crates/lindworm-world/src/timer.rs
 <<<
-        Timer { ticks: ticks.max(u32::from(raw > 0)) }
+        Timer { ticks: ticks.max(u32::from(seconds > Fx::ZERO)) }
 ---
         Timer { ticks }
 >>>
 
 === a-long-pause-of-the-window-is-caught-up-in-full
 A long pause of the window is caught up in full
-test: -p lindworm-player --lib play::tests::a_long_stall_is_made_up_as_far_as_ever
-@ crates/lindworm-player/src/play.rs
+test: -p lindworm-player --lib clock::tests::a_long_stall_is_made_up_as_far_as_ever
+@ crates/lindworm-player/src/clock.rs
 <<<
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 ---
@@ -87,4 +87,14 @@ test: -p lindworm-world --test sounds objects_play_once_again_and_again_or_as_mu
             music.age = music.age.saturating_add(1);
 ---
             let _ = music;
+>>>
+
+=== the-window-is-switched-back
+A switch between window and full screen is told to the rules twice, and switches back
+test: -p lindworm-player --lib play::tests::a_switch_of_the_window_is_told_once
+@ crates/lindworm-player/src/play.rs
+<<<
+        self.is_wanted = window != (rules ^ self.is_out);
+---
+        self.is_wanted = window != rules;
 >>>

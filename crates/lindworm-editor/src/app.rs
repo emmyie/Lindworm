@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lindworm_app::{Controls, Layer, Program, Screen, WindowSize};
-use lindworm_draw::Atlas;
+use lindworm_draw::{Atlas, PictureTextures};
 use lindworm_plugin::{Event, Message, Themes};
 use lindworm_ui::{Shortcut, Ui};
 
@@ -15,6 +15,7 @@ use crate::names;
 use crate::own::OwnPlugins;
 use crate::plugins::{Named, Plugins};
 use crate::project::Folder;
+use crate::run::Phase;
 use crate::settings::{self, Settings};
 use crate::stats::Level;
 use crate::themes::ThemeFiles;
@@ -403,7 +404,13 @@ impl Program for Editor {
         WindowSize::Normal([1440, 860])
     }
 
-    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
+    fn frame(
+        &mut self,
+        controls: &mut Controls,
+        screen: Screen,
+        elapsed: Duration,
+        layers: &mut Vec<Layer>,
+    ) {
         if let Err(problem) = self.themes.look() {
             self.complain(problem);
         }
@@ -431,8 +438,10 @@ impl Program for Editor {
             Place::Project(workspace) => {
                 workspace.keys.read(controls);
                 // Once for all the places of the window that show the game's letters.
+                workspace.fonts.loaded.allow(controls.largest_picture);
                 workspace.fonts.loaded.begin_frame();
-                workspace.is_mouse_held = self.ui.input.held;
+                workspace.pictures.loaded.begin_frame(self.ui.scale());
+                workspace.is_mouse_held = self.ui.input.held || self.ui.input.right_held;
                 workspace.stats.note(controls.times, &mut workspace.run);
                 let input = view::input(workspace, &self.ui);
                 workspace.update(elapsed, input);
@@ -464,17 +473,17 @@ impl Program for Editor {
         self.keep_changes();
         controls.cursor = self.ui.cursor;
         controls.quit |= self.must_quit;
-        self.ui.end()
+        *layers = self.ui.end();
     }
 
     fn atlas(&mut self) -> Option<&mut Atlas> {
         Some(self.ui.atlas())
     }
 
-    fn pictures(&mut self) -> Option<&mut Atlas> {
+    fn pictures(&mut self) -> Option<&mut PictureTextures> {
         match &mut self.place {
             Place::Start(_) => None,
-            Place::Project(workspace) => Some(workspace.pictures.loaded.atlas()),
+            Place::Project(workspace) => Some(workspace.pictures.loaded.textures()),
         }
     }
 
@@ -482,6 +491,21 @@ impl Program for Editor {
         match &mut self.place {
             Place::Start(_) => None,
             Place::Project(workspace) => Some(workspace.fonts.loaded.atlas()),
+        }
+    }
+
+    fn charts(&mut self) -> Option<&mut Atlas> {
+        match &mut self.place {
+            Place::Start(_) => None,
+            Place::Project(workspace) => workspace.pictures.loaded.charts_atlas(),
+        }
+    }
+
+    fn may_rest(&self) -> bool {
+        // The rules of a running game need every frame.
+        match &self.place {
+            Place::Start(_) => true,
+            Place::Project(workspace) => workspace.run.phase() != Phase::Running,
         }
     }
 
@@ -580,7 +604,13 @@ mod tests {
 
         fn frame(&mut self) {
             let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
-            self.editor.frame(&mut Controls::default(), screen, Duration::from_millis(16));
+            let mut layers = Vec::new();
+            self.editor.frame(
+                &mut Controls::default(),
+                screen,
+                Duration::from_millis(16),
+                &mut layers,
+            );
         }
     }
 

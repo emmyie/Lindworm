@@ -2,6 +2,8 @@
 
 extern crate lindworm_world as lindworm;
 
+use std::sync::Arc;
+
 use lindworm::{
     Bend, Button, Camera, Dot, EntityId, Fx, Game, Item, Look, Pad, Particles, Picture, Place,
     Project, Scene, Shape, Swap, Tick, Trail, Vec2, fx, vec2,
@@ -85,6 +87,19 @@ fn block(number: u32, name: &str, inside: Option<u32>, at: &str, drawing: &str) 
 }
 
 const BY_HEIGHT: &str = "  drawing\n    by_height true\n";
+
+#[test]
+fn what_stays_visible_takes_all_that_is_inside_along() {
+    let marked = "  drawing\n    stays_visible true\n";
+    let objects = [
+        block(1, "Unit", None, "0 0", marked),
+        block(2, "Flag", Some(1), "1 0", ""),
+        block(3, "Rock", None, "2 0", ""),
+    ];
+    let run = Run::of(&objects.concat());
+    let stays = ["Unit", "Flag", "Rock"].map(|name| run.item(name).stays);
+    assert_eq!(stays, [true, true, false]);
+}
 
 #[test]
 fn what_is_hidden_takes_all_that_is_inside_along() {
@@ -314,11 +329,74 @@ fn moving_tiles_show_their_frames_in_turn() {
     let mut run = Run::of(WATER);
     let mut shown = Vec::new();
     for _ in 0..5 {
-        let Look::Tiles(_, _, swaps) = run.item("Lake").look else { panic!("it is a map") };
-        shown.push(swaps.first().map_or(0, |Swap { by, .. }| *by));
+        let Look::Tiles(map) = run.item("Lake").look else { panic!("it is a map") };
+        shown.push(map.swaps.first().map_or(0, |Swap { by, .. }| *by));
         run.step(10);
     }
     assert_eq!(shown, [0, 8, 16, 24, 0]);
+}
+
+/// A tower of three tiles on each of its two rows, with somebody between the rows.
+#[test]
+fn rows_of_a_map_stand_by_themselves() {
+    let map = |by_row: &str, grid: &str| {
+        [
+            "\nobject 00000001 Walls\n  place\n  tiles\n    picture wall.png\n",
+            by_row,
+            "    cells\n      0 2 0*2\n      0 0 0*2\n",
+            BY_HEIGHT,
+            &block(2, "Hero", None, "0.5 1.4", BY_HEIGHT),
+            &block(3, "Ghost", None, "0.5 9", BY_HEIGHT),
+            "\npicture wall.png\n",
+            grid,
+        ]
+        .concat()
+    };
+    let drawn = |run: &Run| {
+        let rows = run.world.picture().items.into_iter().map(|item| match item.look {
+            Look::TileRow(height) => format!("row {height}"),
+            Look::Tiles(_) => "map".to_owned(),
+            _ => run.world.objects.get(item.object).unwrap().name.clone(),
+        });
+        rows.collect::<Vec<_>>()
+    };
+    let rows = "    by_row true\n";
+    assert_eq!(drawn(&Run::of(&map("", ""))), ["Ghost", "Hero", "map"], "as one thing");
+    let run = Run::of(&map(rows, ""));
+    assert_eq!(drawn(&run), ["Ghost", "row 10", "row 6", "Hero", "row 2", "map"]);
+    // The middles of diamonds are at 1, 0.5, 0 and -0.5, and the hero stands above all of them.
+    let run = Run::of(&map(rows, "  grid isometric\n"));
+    let found = drawn(&run);
+    assert_eq!(found[..2], ["Ghost", "Hero"]);
+    assert!(found.contains(&"row 4".to_owned()) && found.contains(&"row -2".to_owned()));
+}
+
+/// A camera that shows thousands of cells from top to bottom has less than a pixel for each,
+/// on any screen. The map is then drawn as a chart behind its furthest row, and the other rows
+/// would draw nothing.
+#[test]
+fn a_map_that_is_only_a_chart_lists_only_its_furthest_row() {
+    let rows = |height: i32| {
+        let text = [
+            "\nobject 00000001 Walls\n  place\n  tiles\n    picture wall.png\n",
+            "    by_row true\n    cells\n      0 2 0*2\n      0 1 0*2\n      0 0 0*2\n",
+            BY_HEIGHT,
+            "\nobject 00000002 Eye\n  place\n  camera\n",
+            &format!("    height {height}\n"),
+        ]
+        .concat();
+        let run = Run::of(&text);
+        let items = run.world.pictures_in(0).remove(0).items;
+        let heights = items.into_iter().filter_map(|item| match item.look {
+            Look::TileRow(height) => Some(height),
+            _ => None,
+        });
+        heights.collect::<Vec<i64>>()
+    };
+    let near = rows(10);
+    assert!(near.len() > 1, "{near:?}");
+    let far = rows(5000);
+    assert_eq!(far, [*near.iter().max().unwrap()], "of {near:?}");
 }
 
 /// All of it at once, in every order that chance finds.
@@ -473,4 +551,71 @@ fn players_choose_how_much_shines_and_shakes() {
     assert!((half * fx!(2) - whole).is_within(fx!(0.001), Vec2::ZERO), "{half:?} of {whole:?}");
     assert_eq!(far(&mut run, fx!(0)), Vec2::ZERO);
     assert_eq!((still.bloom, run.world.picture().bloom), (fx!(0.6), fx!(0.3)));
+}
+
+#[test]
+fn a_picture_for_a_window_holds_only_the_chunks_that_it_can_see() {
+    let mut run = Run::of(WATER);
+    let lake = run.find("Lake");
+    for x in [-5_000, 7, 5_000] {
+        run.world.tiles[lake].cells.set(lindworm::Cell::new(x, 0), Some(lindworm::Tile::new(1)));
+    }
+    let chunks = |pictures: Vec<lindworm::Picture>| {
+        let maps = pictures.into_iter().flat_map(|picture| picture.items);
+        let found = maps.filter_map(|item| match item.look {
+            Look::Tiles(map) => Some(map.cells.count_chunks()),
+            _ => None,
+        });
+        found.sum::<u32>()
+    };
+    // All of it, such as for the view of the editor, and then only what a window shows.
+    assert_eq!(chunks(vec![run.world.picture()]), 3);
+    assert_eq!(chunks(run.world.pictures_in(0)), 1);
+}
+
+#[test]
+fn a_map_in_a_layer_is_cut_where_the_layer_is_looked_at() {
+    let camera = "\nobject 00000002 Camera\n  place\n    position 1000 0\n  camera\n";
+    let layer = "\nobject 00000003 Layer\n  place\n  backdrop\n    scroll 0.5 0.5\n";
+    let map = WATER.split_once("\npicture").unwrap().0;
+    let lake = map.split_once('\n').unwrap().1.replace("Lake\n", "Lake\n  in 00000003\n");
+    let mut run = Run::of(&[camera, layer, &lake].concat());
+    let id = run.find("Lake");
+    // Half of the way to the camera, where half the speed puts it on the screen.
+    run.world.tiles[id].cells.set(lindworm::Cell::new(500, 0), Some(lindworm::Tile::new(1)));
+    run.world.tiles[id].cells.set(lindworm::Cell::new(1000, 0), Some(lindworm::Tile::new(1)));
+    let items = run.world.pictures_in(0).remove(0).items;
+    let Some(Look::Tiles(map)) = items.into_iter().map(|item| item.look).next() else {
+        panic!("the map is seen")
+    };
+    let tiles = map.cells.iter().map(|(cell, _)| cell.x).collect::<Vec<_>>();
+    assert_eq!(tiles, [500]);
+}
+
+/// So that making a picture does not ask for memory for every item of it.
+#[test]
+fn items_that_show_the_same_share_its_name_and_corners() {
+    use lindworm::{Form, Sprite};
+
+    let mut world = World::empty(0);
+    for number in 0..3 {
+        let id = world.objects.add("Thing");
+        // The last one is mirrored.
+        let scale = if number == 2 { vec2!(-1, 1) } else { vec2!(1, 1) };
+        world.place.set(id, Place { scale, ..Place::default() });
+        world.sprite.set(id, Sprite { picture: "a.png".into(), ..Sprite::default() });
+        world.shape.set(id, Shape { form: Form::Ramp, ..Shape::default() });
+    }
+    let (mut names, mut corners) = (Vec::new(), Vec::new());
+    for item in world.picture().items {
+        match item.look {
+            Look::Sprite(frame) => names.push(frame.picture),
+            Look::Shape { corners: own, .. } => corners.push(own),
+            _ => {}
+        }
+    }
+    let shared = |one: &Arc<str>, other: &Arc<str>| Arc::ptr_eq(one, other);
+    assert!(shared(&names[0], &names[1]) && shared(&names[0], &names[2]));
+    assert!(Arc::ptr_eq(&corners[0], &corners[1]));
+    assert!(corners[0] != corners[2], "mirrored corners are others");
 }

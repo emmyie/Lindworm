@@ -1,5 +1,6 @@
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
+use crate::layers::Meets;
 use crate::{Color, Component, Form, Layers, Points};
 
 /// Where the object is. If the object is inside another one, this is relative
@@ -137,6 +138,11 @@ pub struct Body {
     /// turns it on for as long as the player wants to get down.
     #[later]
     pub falls_through: bool,
+    /// Whether physics may rest it once it lies still, which saves a lot of time. It wakes by
+    /// itself when something happens to it.
+    #[default(true)]
+    #[later]
+    pub sleeps: bool,
 }
 
 /// Notices when the object touches others that have a collider.
@@ -168,14 +174,32 @@ pub struct Collider {
     /// touches everything that does not leave it out.
     #[later]
     pub meets: Layers,
+    /// Where its middle is, seen from the place of the object and turned with it, such as
+    /// `0 -0.5` for the foot of a tree. A body still turns around its object.
+    #[later]
+    pub offset: Vec2,
+}
+
+impl Collider {
+    pub(crate) fn meets(&self) -> Meets<'_> {
+        Meets { layers: &self.layers, meets: &self.meets }
+    }
+
+    /// The place of its middle, turned and scaled as the object is.
+    pub(crate) fn placed(&self, place: &Place) -> Place {
+        let position = match self.offset == Vec2::ZERO {
+            true => place.position,
+            false => place.point(self.offset),
+        };
+        Place { position, ..place.clone() }
+    }
 }
 
 /// Holds the object at one point, so that it can only turn around it, such as a
 /// seesaw, a door or a wheel. The object needs a body.
 #[derive(Component, Debug)]
 pub struct Hinge {
-    /// What it hangs on. Without anything, it hangs on the background. The two do
-    /// not stop each other.
+    /// What it hangs on. Without anything, it hangs on the background.
     pub to: Option<EntityId>,
     /// The point that is held, seen from the middle of the object.
     pub at: Vec2,
@@ -183,6 +207,148 @@ pub struct Hinge {
     /// second. At 0 it turns freely.
     #[range(0..=5)]
     pub spring: Fx,
+    /// Whether it only turns between `lowest` and `highest`.
+    #[later]
+    pub limited: bool,
+    /// How far it turns clockwise from where it started, in degrees, such as -90.
+    #[later]
+    #[range(-180..=0)]
+    pub lowest: Fx,
+    /// The same counterclockwise.
+    #[later]
+    #[range(0..=180)]
+    pub highest: Fx,
+    /// Degrees per second that its motor turns it, counterclockwise.
+    #[later]
+    #[range(-720..=720)]
+    pub motor_speed: Fx,
+    /// The force of the motor: with 1, it just lifts a weight of 1 that sits one unit from
+    /// the point, against the usual gravity. At 0 there is no motor. With a speed of 0, the
+    /// motor holds it still as well as it can, such as a door that does not swing by itself.
+    #[later]
+    #[range(0..=100)]
+    pub motor_force: Fx,
+    /// It comes off once it has to hold more than this weight under the usual gravity, and a
+    /// sudden jerk counts too. At 0 it never does.
+    #[later]
+    #[range(0..=100)]
+    pub breaks_at: Fx,
+    /// Whether the two can hit each other.
+    #[later]
+    pub collides: bool,
+    /// Set by physics once it came off. It holds nothing then.
+    #[later]
+    #[hidden]
+    pub broken: bool,
+}
+
+impl Hinge {
+    /// Whether it came off, because it had to hold more than `breaks_at`.
+    pub fn is_broken(&self) -> bool {
+        self.broken
+    }
+}
+
+/// Holds the object on a line, so that it can only slide along it, and not turn, such as a
+/// lift, a drawer, a piston or a sliding door. The object needs a body.
+#[derive(Component, Debug)]
+pub struct Rail {
+    /// What the line belongs to. Without anything, it belongs to the background.
+    pub to: Option<EntityId>,
+    /// The point of the object that is on the line, seen from its middle.
+    pub at: Vec2,
+    /// Which way the line goes, in degrees: 0 to the right, 90 upward. It turns with what
+    /// it belongs to.
+    #[range(-180..=180)]
+    pub direction: Fx,
+    /// How strongly it slides back to where it started, in swings per second.
+    #[range(0..=5)]
+    pub spring: Fx,
+    /// Whether it only slides between `lowest` and `highest`.
+    pub limited: bool,
+    /// How far it slides back from where it started, such as -2.
+    #[range(-10..=0)]
+    pub lowest: Fx,
+    /// How far it slides along `direction`.
+    #[range(0..=10)]
+    pub highest: Fx,
+    /// Units per second that its motor moves it along `direction`.
+    #[range(-20..=20)]
+    pub motor_speed: Fx,
+    /// The force of the motor: with 1, it just lifts a weight of 1 against the usual gravity.
+    /// At 0 there is no motor.
+    #[range(0..=100)]
+    pub motor_force: Fx,
+    /// It comes off once it has to hold more than this weight sideways under the usual
+    /// gravity, and a sudden jerk counts too. At 0 it never does.
+    #[range(0..=100)]
+    pub breaks_at: Fx,
+    /// Whether the two can hit each other.
+    pub collides: bool,
+    /// Set by physics once it came off. It holds nothing then.
+    #[hidden]
+    pub broken: bool,
+}
+
+impl Rail {
+    /// Whether it came off, because it had to hold more than `breaks_at`.
+    pub fn is_broken(&self) -> bool {
+        self.broken
+    }
+}
+
+/// A rope from a point of the object to a point of another one, or of the background. It pulls
+/// and never pushes, sags, swings, and can tear. Each end that is on a body pulls that body.
+#[derive(Component, PartialEq, Debug)]
+pub struct Rope {
+    /// What the far end is tied to. Without anything, it is tied to the background.
+    pub to: Option<EntityId>,
+    /// Where it is tied to the object, seen from the middle of the object.
+    pub at: Vec2,
+    /// Where the far end is: seen from the middle of `to`, or else from where the object is at
+    /// the start.
+    #[default(0, 3)]
+    pub there: Vec2,
+    /// The far end hangs free. `there` then only says where the rope lies at the start.
+    pub loose: bool,
+    /// Things touch it: it lies on floors, bends around corners and can carry somebody. That
+    /// takes more time, and each of its points then weighs at least 1/32.
+    pub solid: bool,
+    /// How long it is. At 0, as long as the way between its ends at the start.
+    #[range(0..=50)]
+    pub length: Fx,
+    /// What the whole rope weighs.
+    #[default(1)]
+    #[range(0.1..=20)]
+    pub weight: Fx,
+    #[default(20)]
+    #[range(-100..=100)]
+    pub gravity: Fx,
+    /// How much of its speed it loses to the air in each second.
+    #[default(0.25)]
+    #[range(0..=10)]
+    pub drag: Fx,
+    /// It tears once a piece of it has to hold more than this weight under the usual gravity,
+    /// and a sudden jerk counts too. At 0 it never does.
+    #[range(0..=1000)]
+    pub breaks_at: Fx,
+    #[default(0.1)]
+    #[range(0..=2)]
+    pub width: Fx,
+    #[default(0xB08A5A)]
+    pub color: Color,
+    /// Whatever has a higher number is drawn on top.
+    pub order: i32,
+    /// Set by physics once it tore.
+    #[hidden]
+    pub torn: bool,
+}
+
+impl Rope {
+    /// Whether it tore, because a piece had to hold more than `breaks_at`, or a rule cut it.
+    pub fn is_torn(&self) -> bool {
+        self.torn
+    }
 }
 
 #[cfg(test)]

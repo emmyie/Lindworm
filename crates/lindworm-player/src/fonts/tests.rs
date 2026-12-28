@@ -4,7 +4,22 @@ use super::layout::{Layout, Sign, Sources};
 use super::*;
 
 fn words(font: &str, text: &str) -> Words {
-    Words { text: text.to_owned(), font: font.to_owned(), ..Words::default() }
+    Words { text: text.into(), font: font.into(), ..Words::default() }
+}
+
+fn item(words: &Words) -> Drawn {
+    Drawn {
+        object: 1,
+        center: [0.0; 2],
+        angle: 0.0,
+        half: [0.0, 0.5],
+        color: [255; 4],
+        glow: 0.0,
+        look: DrawnLook::Text(words.clone()),
+        area: None,
+        repeat: [0.0; 2],
+        stays: false,
+    }
 }
 
 fn layout(fonts: &Fonts, words: &Words, width: Option<f32>) -> Layout {
@@ -55,6 +70,20 @@ fn long_lines_go_on_in_the_next_one() {
     assert_eq!(layout.bounds[0], 0.0);
     assert_eq!(layout.bounds[2..], [4.0, 0.0]);
     assert!((layout.bounds[1] - (-1.0 - 4.0 * 1.6)).abs() < 0.001);
+}
+
+#[test]
+fn a_label_that_shrinks_fits_in_one_line() {
+    let fonts = Fonts::default();
+    // Letters are 0.8 wide in this font, and spaces as well.
+    let words = Words { shrinks: true, ..words("", "opnieuw beginnen") };
+    let long = layout(&fonts, &words, Some(8.0));
+    assert_eq!(lines(&long).len(), 1);
+    let [left, bottom, right, top] = long.bounds;
+    assert!((right - left - 8.0).abs() < 0.001 && (left + right).abs() < 0.001);
+    assert!(long.shrunk < 0.7 && (top - bottom - long.shrunk).abs() < 0.001);
+    let short = layout(&fonts, &words, Some(20.0));
+    assert_eq!((short.shrunk, short.bounds[2]), (1.0, 10.0), "and it never grows");
 }
 
 #[test]
@@ -116,7 +145,7 @@ fn the_name_of_a_key_stays_together() {
 fn letters_and_pictures_appear_one_after_the_other() {
     let mut fonts = Fonts::default();
     let frame =
-        FrameInfo { picture: "coin.png".to_owned(), columns: 1, rows: 1, ..FrameInfo::default() };
+        FrameInfo { picture: "coin.png".into(), columns: 1, rows: 1, ..FrameInfo::default() };
     let text = "{jump}{#ff0000}a{coin.png}{#}b{other}";
     let words = Words {
         keys: vec![key("jump", "Left click")],
@@ -128,17 +157,7 @@ fn letters_and_pictures_appear_one_after_the_other() {
         red.iter().filter(|sign| sign.color.is_some()).map(|sign| sign.number).collect();
     assert_eq!(red, [1, 2]);
 
-    let item = Drawn {
-        glow: 0.0,
-        object: 1,
-        center: [0.0; 2],
-        angle: 0.0,
-        half: [0.0, 0.5],
-        color: [255; 4],
-        look: lindworm_link::DrawnLook::Text(words.clone()),
-        area: None,
-        repeat: [0.0; 2],
-    };
+    let item = item(&words);
     let count = |shown| {
         let mut canvas = Canvas::new([10.0; 2]);
         let words = Words { shown, ..words.clone() };
@@ -154,17 +173,7 @@ fn letters_and_pictures_appear_one_after_the_other() {
 fn a_full_atlas_does_not_take_letters_from_the_frame_that_is_made() {
     let mut fonts = Fonts::default();
     let count = |fonts: &Fonts, text: &str| {
-        let item = Drawn {
-            glow: 0.0,
-            object: 1,
-            center: [0.0; 2],
-            angle: 0.0,
-            half: [0.0, 0.5],
-            color: [255; 4],
-            look: lindworm_link::DrawnLook::Text(words("pixel", text)),
-            area: None,
-            repeat: [0.0; 2],
-        };
+        let item = item(&words("pixel", text));
         let mut canvas = Canvas::new([10.0; 2]);
         fonts.paint(&mut canvas, &item, &words("pixel", text), &Pictures::default());
         canvas.shapes.len()
@@ -196,6 +205,115 @@ fn only_font_files_can_be_added() {
     }
     fonts.add("a.ttf", PIXEL).unwrap();
     assert_eq!(fonts.faces("a.ttf")[0].id, 3);
+    // It may be the only one with the letters of a translation.
+    let ids: Vec<u32> = fonts.faces("smooth").iter().map(|face| face.id).collect();
+    assert_eq!(ids, [2, 1, 3]);
     fonts.remove("a.ttf");
     assert_eq!(fonts.faces("a.ttf")[0].id, 1);
+}
+
+#[test]
+fn a_text_is_only_laid_out_again_if_it_would_look_different() {
+    let mut fonts = Fonts::default();
+    let frame = |number| FrameInfo {
+        picture: "a.png".into(),
+        columns: 2,
+        rows: 1,
+        number,
+        ..FrameInfo::default()
+    };
+    let old = Words {
+        pictures: vec![frame(1)],
+        keys: vec![key("jump", "Space")],
+        ..words("pixel", "Press {jump} for {a.png}")
+    };
+    let picture = |width: u32| {
+        let mut file = Vec::new();
+        let mut writer = png::Encoder::new(&mut file, width, 8).write_header().unwrap();
+        writer.write_image_data(&vec![9; (width * 8) as usize]).unwrap();
+        writer.finish().unwrap();
+        file
+    };
+    let mut pictures = Pictures::default();
+    pictures.add("a.png", &picture(8)).unwrap();
+    pictures.arrange();
+    let signs = |fonts: &Fonts, words: &Words, half: [f32; 2], pictures: &Pictures| {
+        let item = Drawn { half, ..item(words) };
+        let layout = fonts.layout(&item, words, pictures, true);
+        let written = layout.signs.iter().map(|sign| match &sign.sign {
+            Sign::Letter(face, letter) => format!("{} {letter} {:?}", face.id, sign.at),
+            Sign::Picture(frame, half) => format!("{frame:?} {half:?} {:?}", sign.at),
+            Sign::Unknown => format!("{:?}", sign.at),
+        });
+        (Rc::as_ptr(&layout), written.collect::<Vec<_>>())
+    };
+    let first = signs(&fonts, &old, [0.0, 0.5], &pictures);
+    let size = signs(&fonts, &old, [0.0, 3.0], &pictures);
+    let color = Words { outline: 1.0, shown: Some(2), ..old.clone() };
+    let color = signs(&fonts, &color, [0.0, 0.5], &pictures);
+    assert!(first == size && first == color, "all of these have the same letters");
+
+    let mut other_pictures = Pictures::default();
+    other_pictures.add("a.png", &picture(16)).unwrap();
+    other_pictures.arrange();
+    let wide = [0.0, 0.5];
+    for (what, words, half, pictures) in [
+        ("text", Words { text: "Press {a.png}".into(), ..old.clone() }, wide, &pictures),
+        ("font", Words { font: "smooth".into(), ..old.clone() }, wide, &pictures),
+        ("anchor", Words { anchor: [1.0, 0.0], ..old.clone() }, wide, &pictures),
+        ("width", old.clone(), [2.0, 0.5], &pictures),
+        ("frame", Words { pictures: vec![frame(2)], ..old.clone() }, wide, &pictures),
+        ("key", Words { keys: vec![key("jump", "A")], ..old.clone() }, wide, &pictures),
+        ("size of a picture", old.clone(), wide, &other_pictures),
+    ] {
+        let new = signs(&fonts, &words, half, pictures);
+        assert_ne!(new.1, first.1, "{what}");
+        assert_eq!(signs(&Fonts::default(), &words, half, pictures).1, new.1, "{what}");
+    }
+
+    // The next frame still has it, and the one after that only if this one drew it.
+    fonts.begin_frame();
+    assert_eq!(signs(&fonts, &old, wide, &pictures), first);
+    fonts.begin_frame();
+    fonts.begin_frame();
+    assert_eq!(fonts.layouts.count(), 0);
+    signs(&fonts, &old, wide, &pictures);
+    fonts.add("b.ttf", SMOOTH).unwrap();
+    assert_eq!(fonts.layouts.count(), 0, "a letter may come from the new font");
+}
+
+#[test]
+fn a_text_that_is_gone_is_forgotten_while_others_stay() {
+    let mut fonts = Fonts::default();
+    let pictures = Pictures::default();
+    let [stays, goes] = ["stays", "goes"].map(|text| words("pixel", text));
+    let layout = |fonts: &Fonts, words: &Words| {
+        Rc::as_ptr(&fonts.layout(&item(words), words, &pictures, true))
+    };
+    let first = layout(&fonts, &stays);
+    layout(&fonts, &goes);
+    for _ in 0..3 {
+        fonts.begin_frame();
+        assert_eq!(layout(&fonts, &stays), first, "it is not laid out again");
+    }
+    assert_eq!(fonts.layouts.count(), 1);
+}
+
+#[test]
+fn letters_take_as_much_as_the_graphics_card_holds() {
+    let mut fonts = Fonts::default();
+    let pixels = vec![255; 600 * 600];
+    let two = |fonts: &Fonts| {
+        let mut letters = fonts.letters.borrow_mut();
+        [(), ()].map(|()| letters.place(600, 600, &pixels).is_some())
+    };
+    fonts.allow(1024);
+    fonts.begin_frame();
+    assert_eq!(two(&fonts), [true, false]);
+    fonts.allow(2048);
+    fonts.begin_frame();
+    assert_eq!(two(&fonts), [true, true]);
+    // Nobody knows the card, so it stays as it is.
+    fonts.allow(0);
+    assert_eq!(fonts.letters.borrow().largest, 2048);
 }

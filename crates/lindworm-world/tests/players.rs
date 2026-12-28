@@ -197,6 +197,11 @@ impl Table {
 
     /// The names of all that each picture shows.
     fn shown(&self) -> Vec<Vec<&str>> {
+        // So wide that nothing is left out because it is far away.
+        self.shown_in(u16::MAX)
+    }
+
+    fn shown_in(&self, window: u16) -> Vec<Vec<&str>> {
         let world = self.world();
         let names = |picture: Picture| {
             let mut names: Vec<&str> =
@@ -204,7 +209,7 @@ impl Table {
             names.sort();
             names
         };
-        world.pictures_in(0).into_iter().map(names).collect()
+        world.pictures_in(window).into_iter().map(names).collect()
     }
 }
 
@@ -255,7 +260,10 @@ fn the_window_is_shared_by_those_who_are_there() {
         shown[..3],
         [vec!["Mark", "One", "Two"], vec!["One", "Other mark", "Two"], vec!["One", "Two"]]
     );
-    assert_eq!(shown[3..], [vec!["Ready", "Wait"], vec!["Go", "Stay"], vec!["Points"]]);
+    let menus = [vec!["Ready", "Wait"], vec!["Go", "Stay"], vec!["Points"]];
+    assert_eq!(shown[3..], menus);
+    // Also in a usual window, because menus are where the camera of their player is.
+    assert_eq!(table.shown_in(0)[3..], menus);
 
     table.step(both(Some(Button::Digit1), None));
     let pictures = table.world().pictures_in(0);

@@ -17,7 +17,7 @@ const NEARLY: Fine = Fine::ratio(1, 1000);
 /// Further than anything can be inside of something else.
 const FAR_INSIDE: Fine = Fine::ratio(-1 << 30, 1);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Convex {
     /// Counterclockwise.
     pub corners: Vec<Corner>,
@@ -28,7 +28,7 @@ pub struct Convex {
 }
 
 /// A corner, and the side from there to the next one.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Corner {
     pub at: Fine2,
     pub outward: Fine2,
@@ -118,6 +118,13 @@ impl Convex {
 
     /// Where it is in the world.
     pub fn placed(&self, solid: &Solid) -> Convex {
+        let mut placed = Convex { corners: Vec::new(), ..*self };
+        self.place(solid, &mut placed);
+        placed
+    }
+
+    /// Puts it into `placed`, which then needs no new memory.
+    pub fn place(&self, solid: &Solid, placed: &mut Convex) {
         let turned = |way: Fine2| way.turned(solid.along);
         let corners = self.corners.iter().map(|corner| Corner {
             at: solid.center + turned(corner.at),
@@ -125,7 +132,9 @@ impl Convex {
             leaves: corner.leaves.map(|ways| ways.map(turned)),
             ..*corner
         });
-        Convex { corners: corners.collect(), ..*self }
+        placed.corners.clear();
+        placed.corners.extend(corners);
+        (placed.radius, placed.deep) = (self.radius, self.deep);
     }
 
     /// Every point where they are at most `near` apart, as with [`Solid::meet`]. `other` is
@@ -145,7 +154,9 @@ impl Convex {
         // Two lines along each other are apart, though neither of them has a side that
         // would tell. So they only count as crossed if they clearly are.
         let are_lines = self.corners.len() <= 2 && other.corners.len() <= 2;
-        let is_inside = largest <= if are_lines { -NEARLY } else { Fine::ZERO };
+        // Two circles have no sides at all, so none of them can say that they are apart.
+        let are_circles = self.is_circle() && other.is_circle();
+        let is_inside = !are_circles && largest <= if are_lines { -NEARLY } else { Fine::ZERO };
         if radius > Fine::ZERO && !is_inside {
             return self.meet_rounded(other, near, is_whole, found);
         }
@@ -436,6 +447,24 @@ impl Convex {
         [low - round, high + round]
     }
 
+    /// Whether the two overlap, by more than only touching.
+    pub fn overlaps(&self, other: &Convex) -> bool {
+        // A side of one of them that all of the other one is beyond keeps them apart.
+        let apart = |of: &Convex, from: &Convex| {
+            of.sides().any(|(side, _)| {
+                from.corners.iter().all(|corner| side.gap_to(corner.at) > Fine::ZERO)
+            })
+        };
+        let have_sides = !self.is_circle() && !other.is_circle();
+        if have_sides && !apart(self, other) && !apart(other, self) {
+            return true;
+        }
+        let near = |of: &Convex, from: &Convex| {
+            from.corners.iter().any(|corner| of.distance_to(corner.at) < from.radius)
+        };
+        near(self, other) || near(other, self)
+    }
+
     pub fn moved(mut self, way: Fine2) -> Convex {
         for corner in &mut self.corners {
             corner.at += way;
@@ -573,8 +602,8 @@ mod tests {
     use lindworm_sim::{Angle, Fx, Rng, Vec2, fx};
 
     use super::*;
-    use crate::physics::block::Block;
-    use crate::tiles::{TileForm, edges};
+    use crate::physics::block::{Block, Shape};
+    use crate::tiles::{Grid, Tile, TileForm, edges};
     use crate::{Cell, Points};
 
     /// What [`Convex::sides_toward`] gives if it compares every side with every corner.
@@ -603,7 +632,8 @@ mod tests {
             return (found, false);
         }
         let are_lines = a.corners.len() <= 2 && b.corners.len() <= 2;
-        let is_inside = largest <= if are_lines { -NEARLY } else { Fine::ZERO };
+        let are_circles = a.is_circle() && b.is_circle();
+        let is_inside = !are_circles && largest <= if are_lines { -NEARLY } else { Fine::ZERO };
         if radius > Fine::ZERO && !is_inside {
             a.meet_rounded(b, near, is_whole, &mut found);
             return (found, false);
@@ -628,7 +658,7 @@ mod tests {
     fn number(rng: &mut Rng, most: i32) -> Fx {
         let quarters = rng.below(8 * most as u32 + 1) as i32 - 4 * most;
         let fine = if rng.below(2) == 0 { rng.below(16384) as i32 } else { 0 };
-        Fx::from_raw(quarters * (1 << 14) + fine)
+        Fx::from_raw(i64::from(quarters * (1 << 14) + fine))
     }
 
     fn polygon(rng: &mut Rng, dents: bool) -> Points {
@@ -663,12 +693,13 @@ mod tests {
                 (cell == middle || rng.below(3) != 0).then_some((cell, form))
             })
             .collect();
-        let sides = edges(middle, |cell| {
+        let sides = edges(Grid::Square, middle, |cell| {
             let found = near.iter().find(|(at, _)| *at == cell);
-            found.map(|(_, form)| form.corners().to_vec())
+            found.map(|(_, form)| (*form, Tile::new(0)))
         });
         let size = Fine2::new(Fine::ONE, Fine::ONE);
-        (!sides.is_empty()).then(|| Block::new(middle, &sides, size).convex())
+        let shape = Shape::new(&sides, size, Grid::Square);
+        (!sides.is_empty()).then(|| Block { cell: middle, shape: &shape }.convex())
     }
 
     /// The parts of a random form, around the middle.

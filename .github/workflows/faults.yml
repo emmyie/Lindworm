@@ -1,17 +1,14 @@
 # Checks the tests: plants faults in the engine, one at a time, and fails if a test
-# does not notice one. The Release workflow runs it before every release.
+# does not notice one. The Release workflow runs it before every release, and anybody
+# can run it by hand on a branch. It is not run on pull requests: every fault costs
+# about a minute of compiling, and a pull request is not the place to spend it.
 # See docs/TESTING.md.
 name: Faults
 
 on:
-  # Only for changes to the faults and the tool. All others are checked before a release.
-  pull_request:
-    branches: [main]
-    paths:
-      - "tools/faults/**"
-      - ".github/workflows/faults.yml"
   # By hand, to look at any branch.
   workflow_dispatch:
+  # Before a release.
   workflow_call:
 
 permissions:
@@ -19,7 +16,6 @@ permissions:
 
 concurrency:
   group: faults-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: never

@@ -1,4 +1,23 @@
-use lindworm_world::{Actions, GameSettings, MAIN, Part, Scene, SceneObject, Sheet};
+use std::collections::HashSet;
+
+use lindworm_world::{
+    Actions, DataTable, GameSettings, Language, MAIN, Part, Scene, SceneObject, Sheet,
+};
+
+use crate::places::Places;
+
+/// What a change sets, where a later change that sets the same makes it needless in one
+/// step of undo.
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) enum Sets<'a> {
+    Name(u32),
+    Field(u32, &'a str, &'a str),
+    Sheet(&'a str),
+    Table(&'a str),
+    Language(&'a str),
+    Actions,
+    Game,
+}
 
 /// One edit of the scene that is open. Objects are named by their lasting ids.
 ///
@@ -47,10 +66,22 @@ pub enum Change {
         picture: String,
         sheet: Option<Sheet>,
     },
+    /// Puts other rows into a table of data. Without a table, it goes away.
+    SetTable {
+        name: String,
+        table: Option<DataTable>,
+    },
+    /// Puts other words into a language. Without a language, it goes away.
+    SetLanguage {
+        code: String,
+        language: Option<Language>,
+    },
     /// Puts other actions in place of all there are.
     SetActions(Actions),
     /// Puts other settings in place of those of the whole game.
     SetGame(GameSettings),
+    /// Makes a level one that is loaded in regions with this side, or with 0 a whole one.
+    SetRegions(i32),
     /// Changes another scene than the one that is open.
     In {
         scene: String,
@@ -75,12 +106,23 @@ pub enum Change {
 impl Change {
     /// Changes the scene with this name, or everything if it is about more than one.
     /// Returns what undoes it, or nothing if there was nothing to do.
-    pub(crate) fn apply(self, all: &mut Scene, scene: &str) -> Option<Change> {
+    pub(crate) fn apply(self, all: &mut Scene, scene: &str, places: &mut Places) -> Option<Change> {
         match self {
             Change::SetSheet { picture, sheet } => {
                 let sheet = sheet.filter(|sheet| !sheet.is_plain());
-                let sheet = set_sheet(&mut all.sheets, &picture, sheet)?;
+                let sheet = sheet.map(|sheet| Sheet { picture: picture.clone(), ..sheet });
+                let sheet = put(&mut all.sheets, &picture, |sheet| &sheet.picture, sheet)?;
                 Some(Change::SetSheet { picture, sheet })
+            }
+            Change::SetTable { name, table } => {
+                let table = table.map(|table| DataTable { name: name.clone(), ..table });
+                let table = put(&mut all.tables, &name, |table| &table.name, table)?;
+                Some(Change::SetTable { name, table })
+            }
+            Change::SetLanguage { code, language } => {
+                let language = language.map(|it| Language { code: code.clone(), ..it });
+                let language = put(&mut all.languages, &code, |it| &it.code, language)?;
+                Some(Change::SetLanguage { code, language })
             }
             Change::SetActions(actions) => {
                 let old = std::mem::replace(&mut all.actions, actions);
@@ -92,12 +134,14 @@ impl Change {
                 (old != all.game).then_some(Change::SetGame(old))
             }
             Change::In { scene, changes } => {
-                let undone = changes.into_iter().filter_map(|change| change.apply(all, &scene));
+                let undone =
+                    changes.into_iter().filter_map(|change| change.apply(all, &scene, places));
                 let mut undone: Vec<Change> = undone.collect();
                 undone.reverse();
                 (!undone.is_empty()).then_some(Change::In { scene, changes: undone })
             }
             Change::AddScene { name, scene } => {
+                places.forget();
                 if name == MAIN || all.other(&name).is_some() {
                     return None;
                 }
@@ -106,11 +150,13 @@ impl Change {
                 Some(Change::RemoveScene { name })
             }
             Change::RemoveScene { name } => {
+                places.forget();
                 let place = all.others.iter().position(|(other, _)| *other == name)?;
                 let (name, scene) = all.others.remove(place);
                 Some(Change::AddScene { name, scene: Box::new(scene) })
             }
             Change::RenameScene { name, new } => {
+                places.forget();
                 if new == MAIN || all.other(&new).is_some() {
                     return None;
                 }
@@ -119,16 +165,25 @@ impl Change {
                 sort_scenes(all);
                 Some(Change::RenameScene { name: new, new: name })
             }
-            change => change.apply_to(find_scene(all, scene)?),
+            change => change.apply_to(find_scene(all, scene)?, scene, places),
         }
     }
 
-    fn apply_to(self, scene: &mut Scene) -> Option<Change> {
+    fn apply_to(self, scene: &mut Scene, name_of: &str, places: &mut Places) -> Option<Change> {
+        if matches!(self, Change::Insert(_) | Change::Remove(_) | Change::Move { .. }) {
+            places.forget();
+        }
+        let mut find = |scene: &Scene, id| places.of(name_of, scene, id);
         match self {
+            Change::SetRegions(side) => {
+                let old = std::mem::replace(&mut scene.regions, side.max(0));
+                (old != scene.regions).then_some(Change::SetRegions(old))
+            }
             Change::Insert(objects) => insert(scene, objects),
             Change::Remove(ids) => remove(scene, &ids),
             Change::Rename { object, name } => {
-                let found = find(scene, object).filter(|found| found.name != name)?;
+                let place = find(scene, object)?;
+                let found = Some(&mut scene.objects[place]).filter(|found| found.name != name)?;
                 let name = std::mem::replace(&mut found.name, name);
                 Some(Change::Rename { object, name })
             }
@@ -143,7 +198,8 @@ impl Change {
                 Some(Change::Move { object, parent: old_parent, place: old_place })
             }
             Change::AddPart { object, place, part } => {
-                let found = find(scene, object)?;
+                let place_of = find(scene, object)?;
+                let found = &mut scene.objects[place_of];
                 if found.part(&part.component).is_some() {
                     return None;
                 }
@@ -152,24 +208,29 @@ impl Change {
                 Some(Change::RemovePart { object, component })
             }
             Change::RemovePart { object, component } => {
-                let parts = &mut find(scene, object)?.parts;
+                let place = find(scene, object)?;
+                let parts = &mut scene.objects[place].parts;
                 let place = parts.iter().position(|part| part.component == component)?;
                 let part = parts.remove(place);
                 Some(Change::AddPart { object, place, part })
             }
             Change::SetField { object, component, field, value } => {
-                let parts = &mut find(scene, object)?.parts;
+                let place = find(scene, object)?;
+                let parts = &mut scene.objects[place].parts;
                 let part = parts.iter_mut().find(|part| part.component == component)?;
                 let value = set(&mut part.fields, &field, value)?;
                 Some(Change::SetField { object, component, field, value })
             }
             Change::SetSource { object, from } => {
-                let found = find(scene, object).filter(|found| found.from != from)?;
+                let place = find(scene, object)?;
+                let found = Some(&mut scene.objects[place]).filter(|found| found.from != from)?;
                 let from = std::mem::replace(&mut found.from, from);
                 Some(Change::SetSource { object, from })
             }
             // They are about more than one scene.
             Change::SetSheet { .. }
+            | Change::SetTable { .. }
+            | Change::SetLanguage { .. }
             | Change::SetActions(_)
             | Change::SetGame(_)
             | Change::In { .. }
@@ -179,20 +240,19 @@ impl Change {
         }
     }
 
-    /// Whether both changes set the same thing, so that the older of two undo
-    /// steps is enough.
-    pub(crate) fn sets_the_same(&self, other: &Change) -> bool {
-        match (self, other) {
-            (Change::Rename { object: a, .. }, Change::Rename { object: b, .. }) => a == b,
-            (
-                Change::SetField { object: a, component: c, field: f, .. },
-                Change::SetField { object: b, component: d, field: g, .. },
-            ) => (a, c, f) == (b, d, g),
-            (Change::SetSheet { picture: a, .. }, Change::SetSheet { picture: b, .. }) => a == b,
-            (Change::SetActions(_), Change::SetActions(_))
-            | (Change::SetGame(_), Change::SetGame(_)) => true,
-            _ => false,
-        }
+    pub(crate) fn sets(&self) -> Option<Sets<'_>> {
+        Some(match self {
+            Change::Rename { object, .. } => Sets::Name(*object),
+            Change::SetField { object, component, field, .. } => {
+                Sets::Field(*object, component, field)
+            }
+            Change::SetSheet { picture, .. } => Sets::Sheet(picture),
+            Change::SetTable { name, .. } => Sets::Table(name),
+            Change::SetLanguage { code, .. } => Sets::Language(code),
+            Change::SetActions(_) => Sets::Actions,
+            Change::SetGame(_) => Sets::Game,
+            _ => return None,
+        })
     }
 }
 
@@ -208,38 +268,44 @@ fn sort_scenes(all: &mut Scene) {
     all.others.sort_by(|(one, _), (other, _)| one.cmp(other));
 }
 
-fn find(scene: &mut Scene, id: u32) -> Option<&mut SceneObject> {
-    scene.objects.iter_mut().find(|object| object.id == id)
-}
-
-/// Returns the old one, or nothing if the new one is the same.
-fn set_sheet(
-    sheets: &mut Vec<Sheet>,
-    picture: &str,
-    sheet: Option<Sheet>,
-) -> Option<Option<Sheet>> {
-    let place = sheets.iter().position(|sheet| sheet.picture == picture);
-    let old = place.map(|place| sheets.remove(place));
-    let is_same = old == sheet;
-    if let Some(sheet) = sheet {
-        sheets.push(Sheet { picture: picture.to_owned(), ..sheet });
-    }
-    sheets.sort_by(|one, other| one.picture.cmp(&other.picture));
+/// Puts another one of these in place of the one with this name, and keeps them in the order
+/// of their names. Returns the old one, or nothing if the new one is the same.
+fn put<T: PartialEq>(
+    all: &mut Vec<T>,
+    name: &str,
+    name_of: fn(&T) -> &String,
+    new: Option<T>,
+) -> Option<Option<T>> {
+    let place = all.iter().position(|one| name_of(one) == name);
+    let old = place.map(|place| all.remove(place));
+    let is_same = old == new;
+    all.extend(new);
+    all.sort_by(|one, other| name_of(one).cmp(name_of(other)));
     (!is_same).then_some(old)
 }
 
+/// The objects come in the order of their places, so that one walk through the list puts all
+/// of them there.
 fn insert(scene: &mut Scene, objects: Vec<(usize, SceneObject)>) -> Option<Change> {
+    let mut taken: HashSet<u32> = scene.objects.iter().map(|object| object.id).collect();
+    let mut merged = Vec::with_capacity(scene.objects.len() + objects.len());
+    let mut old = std::mem::take(&mut scene.objects).into_iter();
     let mut ids = Vec::new();
     for (place, object) in objects {
-        if scene.get(object.id).is_none() {
-            ids.push(object.id);
-            scene.objects.insert(place.min(scene.objects.len()), object);
+        if !taken.insert(object.id) {
+            continue;
         }
+        merged.extend(old.by_ref().take(place.saturating_sub(merged.len())));
+        ids.push(object.id);
+        merged.push(object);
     }
+    merged.extend(old);
+    scene.objects = merged;
     (!ids.is_empty()).then_some(Change::Remove(ids))
 }
 
 fn remove(scene: &mut Scene, ids: &[u32]) -> Option<Change> {
+    let ids: HashSet<u32> = ids.iter().copied().collect();
     let mut removed = Vec::new();
     let mut kept = Vec::new();
     for (place, object) in std::mem::take(&mut scene.objects).into_iter().enumerate() {

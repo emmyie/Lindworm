@@ -1,5 +1,6 @@
 //! Finds everything that uses a file of the project.
 
+use lindworm_link::FieldKind;
 use lindworm_world::Scene;
 
 use crate::assets::Asset;
@@ -20,6 +21,8 @@ pub enum Used<'a> {
 pub enum Place {
     /// The name of a scene, and an object in it.
     Object(String, u32),
+    /// A table of data, and a row in it.
+    Row(String, String),
     /// A file of the code, the line and the column.
     Code(String, u32, u32),
 }
@@ -34,6 +37,12 @@ impl Workspace {
             objects.dedup();
             places.extend(objects.into_iter().map(|id| Place::Object(name.to_owned(), id)));
         }
+        let rows = match used {
+            Used::Asset(asset, name) => self.rows_that_use(&asset.field(), name),
+            Used::Scene(name) => self.rows_that_use(&FieldKind::Scene, name),
+            Used::Code(_) => Vec::new(),
+        };
+        places.extend(rows.into_iter().map(|(table, row)| Place::Row(table, row)));
         let mentions = self.code_mentions.iter().filter(|(_, mention)| is_named(used, mention));
         places.extend(
             mentions

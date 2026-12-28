@@ -1,18 +1,50 @@
 //! Everything that is wrong with the project right now, from the compiler, the
 //! scene and the files, each with a way to repair it if there is one.
 
-use lindworm_document::Change;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use lindworm_document::{Change, Damaged};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
 use lindworm_world::{MAIN, Scene, SceneObject};
 
 use crate::assets::Asset;
-use crate::checks::{Checked, beyond_the_screen};
+use crate::checks::{Checked, beyond_the_screen, is_checked_here};
 use crate::filing::removing;
 use crate::names::title;
 use crate::project::MAIN_FILE;
 use crate::view;
 use crate::workspace::{Workspace, check};
 
+/// The findings as they were made last, so that they are not made anew in every frame, which
+/// takes long for a large project.
+pub struct Found {
+    made: Made,
+    at: Instant,
+    findings: Vec<Finding>,
+}
+
+/// What the findings are made of.
+#[derive(PartialEq)]
+struct Made {
+    document: u64,
+    staged: (u64, String),
+    built: (u32, usize),
+    /// The files of the project, the pictures, sounds and fonts, and the names in the code.
+    files: [u64; 5],
+    damaged: Damaged,
+    components: [usize; 2],
+    /// The tick from which the run strays, and the tick of a check that does not hold.
+    run: [Option<u32>; 2],
+    sounds_missing: usize,
+    /// How many modules `main.rs` names.
+    modules: usize,
+}
+
+/// They are made anew after this long in any case, should [`Made`] miss something.
+const STALE: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
 pub struct Finding {
     pub is_error: bool,
     pub text: String,
@@ -66,6 +98,10 @@ pub enum Goal {
     Tick(u32),
     /// The page Project of the settings.
     GameSettings,
+    /// A table of data and a row in it, which can be empty.
+    Row(String, String),
+    /// The translations, and one text of them, which can be empty.
+    Text(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -73,19 +109,59 @@ pub enum Repair {
     /// Takes a module without a file out of `main.rs` and the scene.
     ForgetCode(String),
     /// Removes a component from all objects of a scene.
-    RemoveComponent { scene: String, component: String },
+    RemoveComponent {
+        scene: String,
+        component: String,
+    },
     /// Forgets the value of a field that does not fit any more.
-    ForgetValue { scene: String, object: u32, component: String, field: String },
-    /// For hinges that hold nothing.
-    HangOnBackground { scene: String, objects: Vec<u32> },
+    ForgetValue {
+        scene: String,
+        object: u32,
+        component: String,
+        field: String,
+    },
+    /// For hinges and rails that hold nothing.
+    HangOnBackground {
+        scene: String,
+        component: String,
+        objects: Vec<u32>,
+    },
     /// Forgets the frames of a picture that is gone.
     ForgetSheet(String),
     /// Asks for a new name for a file.
     RenameFile(String),
     /// Moves the values of a field that is gone to another one, wherever they fit.
-    MoveValues { component: String, field: String, to: String },
+    MoveValues {
+        component: String,
+        field: String,
+        to: String,
+    },
     /// Forgets the values of a field that is gone, in all scenes.
-    ForgetValues { component: String, field: String },
+    ForgetValues {
+        component: String,
+        field: String,
+    },
+    /// Deletes the rows of a table that the code does not have any more.
+    RemoveTable(String),
+    /// These are about rows of a table, as those above are about objects.
+    ForgetCell {
+        table: String,
+        row: String,
+        field: String,
+    },
+    ForgetBase {
+        table: String,
+        row: String,
+    },
+    MoveColumn {
+        table: String,
+        field: String,
+        to: String,
+    },
+    ForgetColumn {
+        table: String,
+        field: String,
+    },
     /// Lets the user choose one of these.
     Choose(Vec<(String, Repair)>),
 }
@@ -98,14 +174,15 @@ pub fn in_scene(all: &Scene, name: &str) -> String {
 /// Such as "Box, Circle and 3 more".
 pub fn names_of(scene: &Scene, objects: &[u32]) -> String {
     const SHOWN: usize = 3;
+    // Only as many are looked up as are named, since there can be very many.
     let names = objects.iter().filter_map(|id| Some(scene.get(*id)?.name.as_str()));
-    let names: Vec<&str> = names.collect();
+    let names: Vec<&str> = names.take(SHOWN + 1).collect();
     match names.as_slice() {
         [first @ .., last] if (1..SHOWN).contains(&first.len()) => {
             format!("{} and {last}", first.join(", "))
         }
         names if names.len() > SHOWN => {
-            let more = names.len() - SHOWN + 1;
+            let more = objects.len() - SHOWN + 1;
             format!("{} and {more} more", names[..SHOWN - 1].join(", "))
         }
         names => names.join(", "),
@@ -113,8 +190,8 @@ pub fn names_of(scene: &Scene, objects: &[u32]) -> String {
 }
 
 /// Such a hinge holds nothing, so the object falls.
-pub fn hangs_on_itself(object: &SceneObject) -> bool {
-    let to = object.part("hinge").and_then(|hinge| hinge.field("to"));
+pub fn hangs_on_itself(object: &SceneObject, component: &str) -> bool {
+    let to = object.part(component).and_then(|joint| joint.field("to"));
     to.is_some_and(|to| u32::from_str_radix(to, 16) == Ok(object.id))
 }
 
@@ -124,7 +201,42 @@ fn has_field(component: &ComponentInfo, field: &str) -> bool {
 }
 
 impl Workspace {
+    /// Everything that is wrong. While something is dragged, it stays as it was.
     pub fn findings(&self) -> Vec<Finding> {
+        let made = self.findings_are_made_of();
+        let is_good =
+            |found: &&Found| self.is_mouse_held || found.made == made && found.at.elapsed() < STALE;
+        if let Some(found) = self.found.borrow().as_ref().filter(is_good) {
+            return found.findings.clone();
+        }
+        let findings = self.look_for_findings();
+        let found = Found { made, at: Instant::now(), findings: findings.clone() };
+        *self.found.borrow_mut() = Some(found);
+        findings
+    }
+
+    fn findings_are_made_of(&self) -> Made {
+        let versions = [
+            self.files_version,
+            self.pictures.version(),
+            self.sounds.version(),
+            self.fonts.version(),
+            self.code_mentions.version(),
+        ];
+        Made {
+            document: self.document.revision(),
+            staged: self.staged_from(),
+            built: (self.builder.builds(), self.builder.problems.len()),
+            files: versions,
+            damaged: self.damaged_files().clone(),
+            components: [self.components().len(), self.tables().len()],
+            run: [self.run.strays_from(), self.run.broken_check().map(|broken| broken.tick)],
+            sounds_missing: self.sounds.missing().count(),
+            modules: self.own_code.len(),
+        }
+    }
+
+    fn look_for_findings(&self) -> Vec<Finding> {
         let mut findings = self.missing_code();
         findings.extend(self.components_of_the_engine());
         // The compiler finds nothing that would help with these.
@@ -150,12 +262,15 @@ impl Workspace {
         findings.extend(self.unknown_components());
         findings.extend(self.values_without_a_field());
         findings.extend(self.values_that_do_not_fit());
-        findings.extend(self.loose_hinges());
+        findings.extend(self.findings_of_tables());
+        findings.extend(self.loose_joints());
         let (pictures, sounds, fonts) = (&self.pictures, &self.sounds, &self.fonts);
         let scene = self.document.all();
         let (components, damaged) = (self.components(), self.damaged_files());
         let (sheets, code) = (&scene.sheets, &self.code_mentions);
-        let checked = Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
+        let tables = self.tables();
+        let checked =
+            Checked { pictures, sounds, fonts, scene, sheets, components, tables, code, damaged };
         findings.extend(checked.findings());
         findings.extend(beyond_the_screen(scene, self.document.name(), &self.stage));
         findings.extend(self.sounds_not_there(&findings));
@@ -278,15 +393,18 @@ impl Workspace {
             .component(&issue.component)
             .and_then(|component| component.fields.iter().find(|field| field.name == issue.field));
         (&*issue.component, &*issue.field) == ("animation", "frames")
-            || field.is_some_and(|field| field.kind == FieldKind::Scene)
+            || field.is_some_and(|field| is_checked_here(&field.kind))
     }
 
     fn values_that_do_not_fit(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
-        let issues = &self.run.issues;
-        for (place, issue) in issues.iter().enumerate() {
-            // A scene that others have a copy of is checked once with each of them.
-            if issues[..place].contains(issue)
+        // A scene that others have a copy of is checked once with each of them.
+        let mut seen = HashSet::new();
+        // The objects of each scene by their ids, once one of them is asked for.
+        let mut known: HashMap<&str, HashMap<u32, &SceneObject>> = HashMap::new();
+        for issue in &self.run.issues {
+            if issue.row.is_some()
+                || !seen.insert(issue)
                 || self.is_checked_already(issue)
                 || self.is_field_gone(issue)
             {
@@ -294,8 +412,11 @@ impl Workspace {
             }
             let scene_name = if issue.scene.is_empty() { MAIN } else { &issue.scene };
             // The scene may have changed since the game was started.
-            let scene = self.document.get(scene_name);
-            let Some(object) = scene.and_then(|scene| scene.get(issue.object)) else { continue };
+            let objects = known.entry(scene_name).or_insert_with(|| {
+                let objects = self.document.get(scene_name).map(|scene| scene.objects.iter());
+                objects.into_iter().flatten().map(|object| (object.id, object)).collect()
+            });
+            let Some(&object) = objects.get(&issue.object) else { continue };
             let part = object.part(&issue.component);
             if part.and_then(|part| part.field(&issue.field)).is_none() {
                 continue;
@@ -461,23 +582,33 @@ impl Workspace {
         self.document.apply(&format!("Remove {}", title(field)), changes)
     }
 
-    fn loose_hinges(&self) -> Vec<Finding> {
+    /// Hinges and rails that hang on their own object.
+    fn loose_joints(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (name, scene) in self.document.scenes() {
-            let loose = scene.objects.iter().filter(|object| hangs_on_itself(object));
-            let loose: Vec<u32> = loose.map(|object| object.id).collect();
-            if loose.is_empty() {
-                continue;
+            for component in ["hinge", "rail"] {
+                let loose = scene.objects.iter();
+                let loose = loose.filter(|object| hangs_on_itself(object, component));
+                let loose: Vec<u32> = loose.map(|object| object.id).collect();
+                if loose.is_empty() {
+                    continue;
+                }
+                let place = in_scene(self.document.all(), name);
+                let repair = Repair::HangOnBackground {
+                    scene: name.to_owned(),
+                    component: component.to_owned(),
+                    objects: loose.clone(),
+                };
+                let text = format!(
+                    "The {component} of {} hangs on itself{place}",
+                    names_of(scene, &loose)
+                );
+                findings.push(Finding {
+                    goal: Goal::Objects(name.to_owned(), loose),
+                    repair: Some(("Hang it on the background", repair)),
+                    ..warning(text, "It holds nothing that way.".to_owned())
+                });
             }
-            let place = in_scene(self.document.all(), name);
-            let repair =
-                Repair::HangOnBackground { scene: name.to_owned(), objects: loose.clone() };
-            let text = format!("The hinge of {} hangs on itself{place}", names_of(scene, &loose));
-            findings.push(Finding {
-                goal: Goal::Objects(name.to_owned(), loose),
-                repair: Some(("Hang it on the background", repair)),
-                ..warning(text, "It holds nothing that way.".to_owned())
-            });
         }
         findings
     }
@@ -501,8 +632,8 @@ impl Workspace {
                 let is_done = self.apply_in(scene, &step, vec![forget(*object, component, field)]);
                 is_done.then(|| format!("{} uses the default", title(field)))
             }
-            Repair::HangOnBackground { scene, objects } => {
-                let changes = objects.iter().map(|object| forget(*object, "hinge", "to"));
+            Repair::HangOnBackground { scene, component, objects } => {
+                let changes = objects.iter().map(|object| forget(*object, component, "to"));
                 let is_done = self.apply_in(scene, "Hang on the background", changes.collect());
                 let found = self.document.get(scene).filter(|_| is_done);
                 found.map(|found| format!("{} hangs on the background", names_of(found, objects)))
@@ -519,6 +650,11 @@ impl Workspace {
             }
             // The panel shows them.
             Repair::Choose(_) => None,
+            Repair::RemoveTable(_)
+            | Repair::ForgetCell { .. }
+            | Repair::ForgetBase { .. }
+            | Repair::MoveColumn { .. }
+            | Repair::ForgetColumn { .. } => self.repair_table(repair),
             Repair::RenameFile(path) => {
                 view::rename_file(self, path);
                 None
@@ -563,6 +699,7 @@ mod tests {
 
     fn about_speed(scene: &str, object: u32) -> IssueInfo {
         IssueInfo {
+            row: None,
             scene: scene.to_owned(),
             object,
             component: "mob".to_owned(),

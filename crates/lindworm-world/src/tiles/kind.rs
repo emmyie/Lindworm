@@ -1,10 +1,12 @@
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::borrow::Borrow;
 
 use lindworm_sim::{StateHash, StateHasher};
 
 use super::cells::{Cell, Cells, Tile};
+use super::grid::Grid;
 use crate::Sheet;
 
 /// Tiles of a picture that belong together, such as all pieces of a wall. Whoever
@@ -17,7 +19,8 @@ pub struct TileKind {
     pub tiles: Vec<(i32, Joints)>,
 }
 
-/// Which of the eight cells around a tile have the same kind.
+/// Which of the eight cells around a tile have the same kind. The places are counted with the
+/// two steps of the [`Grid`]. A hexagon has only six of them.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Joints(pub u8);
 
@@ -64,8 +67,12 @@ impl Joints {
         }))
     }
 
-    /// Without the corners that cannot be seen, because a side next to them ends there.
-    fn seen(self) -> Joints {
+    /// Without the corners that cannot be seen, because a side next to them ends there. In a
+    /// grid of hexagons, all places are at sides.
+    fn seen(self, grid: Grid) -> Joints {
+        if grid.is_hexagon() {
+            return Joints::new(|place| self.has(place) && grid.places().any(|it| it == place));
+        }
         let sides = self.0 & Joints::SIDES;
         // The sides before and after each corner.
         let corners = sides.rotate_left(1) & sides.rotate_right(1);
@@ -74,8 +81,11 @@ impl Joints {
 
     /// How badly a tile with these joints fits to what is around it. A wrong side is
     /// worse than four wrong corners.
-    fn difference(self, wanted: Joints) -> u32 {
-        let wrong = self.seen().0 ^ wanted.seen().0;
+    fn difference(self, wanted: Joints, grid: Grid) -> u32 {
+        let wrong = self.seen(grid).0 ^ wanted.seen(grid).0;
+        if grid.is_hexagon() {
+            return wrong.count_ones();
+        }
         (wrong & Joints::SIDES).count_ones() * 5 + (wrong & !Joints::SIDES).count_ones()
     }
 }
@@ -88,9 +98,10 @@ impl TileKind {
     /// The number of the tile that fits best. If several do, `now` stays if it is one of
     /// them, and otherwise the cell decides, so that a wall does not look the same
     /// everywhere.
-    fn fitting(&self, wanted: Joints, cell: Cell, now: Option<i32>) -> Option<i32> {
-        let least = self.tiles.iter().map(|(_, joints)| joints.difference(wanted)).min()?;
-        let best = self.tiles.iter().filter(|(_, joints)| joints.difference(wanted) == least);
+    fn fitting(&self, (wanted, grid): (Joints, Grid), cell: Cell, now: Option<i32>) -> Option<i32> {
+        let difference = |joints: &Joints| joints.difference(wanted, grid);
+        let least = self.tiles.iter().map(|(_, joints)| difference(joints)).min()?;
+        let best = self.tiles.iter().filter(|(_, joints)| difference(joints) == least);
         let best = best.map(|(number, _)| *number);
         if let Some(now) = now.filter(|now| best.clone().any(|number| number == *now)) {
             return Some(now);
@@ -149,13 +160,41 @@ pub fn paint(
     sheet: Option<&Sheet>,
     painted: &[(Cell, Paint)],
 ) -> Result<(), String> {
+    paint_while(cells, sheet, painted, &mut |_, _| true).map(|_| ())
+}
+
+/// How many cells [`paint_while`] handles between two questions.
+const BETWEEN_QUESTIONS: u64 = 1 << 16;
+
+/// Like [`paint`], for so many cells that it takes a while: `go_on` is told now and then
+/// how far it is, from nothing to the second number, and says whether to go on. Returns
+/// whether all of them were painted. If not, `cells` are left half done.
+///
+/// # Errors
+///
+/// As [`paint`].
+pub fn paint_while<P: Borrow<Paint>>(
+    cells: &mut Cells,
+    sheet: Option<&Sheet>,
+    painted: &[(Cell, P)],
+    go_on: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<bool, String> {
+    // Placing them, finding those around them, and letting tiles fit take turns.
+    let count = painted.len() as u64;
+    let mut asks = |turn: u64, done: u64, of: u64| {
+        let done_in_turn = done * count / of.max(1);
+        !done.is_multiple_of(BETWEEN_QUESTIONS) || go_on(turn * count + done_in_turn, 3 * count)
+    };
     let mut placed = Vec::new();
     // Any tile of the kind will do in these cells, until all of them are there.
     let mut fresh = Vec::new();
     // Tiles that were placed by themselves stay as they are.
     let mut exact = Vec::new();
-    for (cell, paint) in painted {
-        let tile = match paint {
+    for ((cell, paint), done) in painted.iter().zip(0..) {
+        if !asks(0, done, count) {
+            return Ok(false);
+        }
+        let tile = match paint.borrow() {
             Paint::Nothing => None,
             Paint::Tile(tile) => {
                 exact.push(*cell);
@@ -178,20 +217,34 @@ pub fn paint(
     for (cell, tile) in placed {
         cells.set(cell, tile);
     }
-    let Some(sheet) = sheet.filter(|sheet| !sheet.kinds.is_empty()) else { return Ok(()) };
-    let around = |(cell, _): &(Cell, Paint)| Joints::PLACES.map(|[x, y]| cell.beside(x, y));
-    let mut fitted: Vec<Cell> = painted.iter().flat_map(around).collect();
-    fitted.extend(painted.iter().map(|(cell, _)| *cell));
-    for list in [&mut fitted, &mut fresh, &mut exact] {
+    let Some(sheet) = sheet.filter(|sheet| !sheet.kinds.is_empty()) else { return Ok(true) };
+    for list in [&mut fresh, &mut exact] {
         list.sort();
         list.dedup();
     }
-    fitted.retain(|cell| exact.binary_search(cell).is_err());
-    // This changes tiles, but never their kinds, so the order does not matter.
-    for cell in fitted {
-        fit(cells, sheet, cell, fresh.binary_search(&cell).is_ok());
+    // Those that were painted and all around them, each once. A map takes little room for it.
+    let grid = sheet.grid;
+    let mut fitted = Cells::default();
+    for ((cell, _), done) in painted.iter().zip(0..) {
+        if !asks(1, done, count) {
+            return Ok(false);
+        }
+        let around = grid.places().map(|steps| grid.beside(*cell, steps));
+        for cell in around.chain([*cell]) {
+            fitted.set(cell, Some(Tile::new(0)));
+        }
     }
-    Ok(())
+    // This changes tiles, but never their kinds, so the order does not matter.
+    let fitted_count = fitted.len() as u64;
+    for ((cell, _), done) in fitted.iter().zip(0..) {
+        if !asks(2, done, fitted_count) {
+            return Ok(false);
+        }
+        if exact.binary_search(&cell).is_err() {
+            fit(cells, sheet, cell, fresh.binary_search(&cell).is_ok());
+        }
+    }
+    Ok(true)
 }
 
 /// Exchanges a tile of a kind if another one fits better, or in any case if it is
@@ -200,10 +253,12 @@ fn fit(cells: &mut Cells, sheet: &Sheet, cell: Cell, is_fresh: bool) {
     // One that was mirrored or turned by hand would lose that.
     let Some(now) = cells.get(cell).filter(|now| *now == Tile::new(now.number)) else { return };
     let Some(kind) = sheet.kind_of(now.number) else { return };
-    let wanted = Joints::new(|[x, y]| {
-        cells.get(cell.beside(x, y)).is_some_and(|tile| kind.joints(tile.number).is_some())
+    let grid = sheet.grid;
+    let wanted = Joints::new(|steps| {
+        let other = cells.get(grid.beside(cell, steps));
+        other.is_some_and(|tile| kind.joints(tile.number).is_some())
     });
-    let number = kind.fitting(wanted, cell, (!is_fresh).then_some(now.number));
+    let number = kind.fitting((wanted, grid), cell, (!is_fresh).then_some(now.number));
     cells.set(cell, number.map(Tile::new));
 }
 
@@ -236,6 +291,30 @@ mod tests {
 
     fn numbers(cells: &Cells, y: i32) -> Vec<Option<i32>> {
         (0..4).map(|x| cells.get(Cell::new(x, y)).map(|tile| tile.number)).collect()
+    }
+
+    #[test]
+    fn painting_many_cells_tells_how_far_it_is_and_can_be_stopped() {
+        let sheet = sheet();
+        let area = (0..300).flat_map(|y| (0..300).map(move |x| (Cell::new(x, y), "wall".into())));
+        let painted: Vec<(Cell, Paint)> = area.collect();
+        let mut at_once = Cells::default();
+        paint(&mut at_once, Some(&sheet), &painted).unwrap();
+
+        let (mut cells, mut told) = (Cells::default(), Vec::new());
+        let mut hear = |done, all| {
+            told.push((done, all));
+            true
+        };
+        assert_eq!(paint_while(&mut cells, Some(&sheet), &painted, &mut hear), Ok(true));
+        assert_eq!(cells, at_once);
+        assert!(told.len() > 3 && told.is_sorted(), "{told:?}");
+        assert!(told.iter().all(|(done, all)| done <= all && *all == 270_000), "{told:?}");
+
+        let mut half = Cells::default();
+        let mut stop = |done, _| done == 0;
+        assert_eq!(paint_while(&mut half, Some(&sheet), &painted, &mut stop), Ok(false));
+        assert_ne!(half, at_once);
     }
 
     #[test]
@@ -302,10 +381,44 @@ mod tests {
     fn a_corner_only_counts_between_two_sides() {
         let above_and_corner = Joints::new(|place| place == [0, 1] || place == [1, 1]);
         let above = Joints::new(|place| place == [0, 1]);
-        assert_eq!(above_and_corner.difference(above), 0);
+        assert_eq!(above_and_corner.difference(above, Grid::Square), 0);
         let both = Joints::new(|place| place == [0, 1] || place == [1, 0]);
         let filled = Joints::new(|place| both.has(place) || place == [1, 1]);
-        assert_eq!(filled.difference(both), 1);
-        assert_eq!(above.difference(both), 5);
+        assert_eq!(filled.difference(both, Grid::Square), 1);
+        assert_eq!(above.difference(both, Grid::Square), 5);
+        assert_eq!(filled.difference(both, Grid::HexagonRows), 0, "it has no such place");
+    }
+
+    /// A tile for every way in which the six cells around a hexagon can be filled.
+    #[test]
+    fn hexagons_and_diamonds_choose_their_own_edges() {
+        for grid in Grid::ALL {
+            let places: Vec<[i32; 2]> = grid.places().collect();
+            let tile = |number: i32| {
+                let has = |place: [i32; 2]| {
+                    places.iter().zip(0..).any(|(it, bit)| *it == place && number >> bit & 1 == 1)
+                };
+                (number, Joints::new(has))
+            };
+            let tiles = (0..1 << places.len()).map(tile).collect();
+            let kinds = Vec::from([TileKind { name: "wall".to_owned(), tiles }]);
+            let sheet = Sheet { grid, columns: 16, rows: 16, kinds, ..Sheet::new("land.png") };
+            let mut random = lindworm_sim::Rng::new(4, 0);
+            let mut cells = Cells::default();
+            for _ in 0..200 {
+                let cell = Cell::new(random.below(12) as i32 - 6, random.below(12) as i32 - 6);
+                let new = if random.below(4) == 0 { Paint::Nothing } else { Paint::from("wall") };
+                paint(&mut cells, Some(&sheet), &[(cell, new)]).unwrap();
+            }
+            for (cell, tile) in cells.iter() {
+                let joints = sheet.kinds[0].joints(tile.number).unwrap();
+                for place in &places {
+                    let is_filled = cells.get(grid.beside(cell, *place)).is_some();
+                    if grid.is_hexagon() || place.contains(&0) {
+                        assert_eq!(joints.has(*place), is_filled, "{grid:?} {cell:?} {place:?}");
+                    }
+                }
+            }
+        }
     }
 }

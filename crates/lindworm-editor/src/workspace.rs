@@ -2,7 +2,8 @@
 //! [`actions`](crate::actions) change it.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -10,29 +11,35 @@ use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, Inputs, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
-use lindworm_world::{ENGINE_VERSION, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
+use lindworm_run::ENGINE_VERSION;
+use lindworm_world::{Cells, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
 
 use crate::actions::{self, Request};
+use crate::advice::{Advice, Dismissed, advice_for};
+use crate::behind::{self, Behind};
 use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
 use crate::code::{OpenCode, find, line_and_column};
 use crate::commands::Commands;
 use crate::filing::FileSteps;
-use crate::findings::forget;
+use crate::findings::{Found, forget};
 use crate::fonts::FontFiles;
 use crate::game_settings::use_defaults_of;
 use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
+use crate::outline::At;
 use crate::pictures::PictureFiles;
 use crate::progress::Progress;
-use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, RUNS, SCENE_FILE};
+use crate::project::{
+    Builder, Exporter, FileEntry, Folder, OnDisk, OwnCode, RUNS, SCENE_FILE, Stamp,
+};
 use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
 use crate::scenes::Origins;
 use crate::sounds::SoundFiles;
-use crate::stage::{self, Sight, Stage};
+use crate::stage::{self, Followed, Sight, Stage, can_follow};
 use crate::stats::Stats;
 use crate::upgrade::{self, Age, Upgrade};
 use crate::view::{Dialog, ViewState};
@@ -58,6 +65,8 @@ pub enum Screen {
     Code,
     /// The actions of the player, and the keys for them.
     Input,
+    /// The tables of data.
+    Data,
     Play,
 }
 
@@ -124,6 +133,12 @@ pub struct Notice {
     pub since: Instant,
 }
 
+/// How many of the last ticks of a run are looked at for advice.
+const ADVICE_TICKS: u32 = 120;
+
+/// The revision of the document, and how far the run was measured.
+type Advised = (u64, Option<u32>);
+
 pub struct Workspace {
     pub folder: Folder,
     pub document: Document,
@@ -131,6 +146,8 @@ pub struct Workspace {
     pub stage: Stage,
     /// The state of the document that the stage shows, and the scene.
     staged: (u64, String),
+    /// The objects that were only moved since the stage was built, and the revision after.
+    moved: Option<(u64, Vec<Followed>)>,
     /// The selection that the stage was last turned to.
     shown_selection: Vec<u32>,
     /// The names of the scenes that have a tab.
@@ -161,6 +178,17 @@ pub struct Workspace {
     /// The scene files that do not read, and why. The document may still have what was
     /// in them before, if another program damaged them just now.
     pub unreadable_scenes: Vec<(String, String)>,
+    /// How each scene file was when it was read last, and why it did not read, so that only
+    /// changed ones are read again.
+    pub checked_scenes: BTreeMap<String, (Stamp, Option<String>)>,
+    /// Goes up when the list of files, a problem with a scene file or a name in the code changes.
+    pub files_version: u64,
+    /// The findings as they were made last.
+    pub found: RefCell<Option<Found>>,
+    /// The advice that the maker put aside.
+    pub dismissed: Dismissed,
+    /// The advice as it was made last, with what it was made of.
+    advised: RefCell<Option<(Advised, Vec<Advice>)>>,
     pub pictures: PictureFiles,
     pub sounds: SoundFiles,
     pub stats: Stats,
@@ -175,6 +203,8 @@ pub struct Workspace {
     pub file_steps: FileSteps,
     pub safety: SafetyCopy,
     refreshed: Instant,
+    /// What is on the disk, while it is gathered.
+    pub looking: Option<Behind<OnDisk>>,
     /// While the mouse is held, something may be dragged or painted.
     pub is_mouse_held: bool,
     /// The components of the blocks, for when there is no game yet.
@@ -227,6 +257,7 @@ impl Workspace {
         let mut workspace = Workspace {
             stage: Stage::new(document.all()),
             staged: (document.revision(), document.name().to_owned()),
+            moved: None,
             shown_selection: Vec::new(),
             open_scenes: vec![document.name().to_owned()],
             played_level: None,
@@ -240,6 +271,11 @@ impl Workspace {
             // Filled right below, as after every change on the disk.
             files: Vec::new(),
             unreadable_scenes: Vec::new(),
+            checked_scenes: BTreeMap::new(),
+            files_version: 0,
+            found: RefCell::default(),
+            dismissed: Dismissed::open(folder.working_folder().join("advice")),
+            advised: RefCell::default(),
             pictures: PictureFiles::default(),
             sounds: SoundFiles::default(),
             stats: Stats::default(),
@@ -257,6 +293,7 @@ impl Workspace {
             selection: Vec::new(),
             code: OpenCode::default(),
             refreshed: Instant::now(),
+            looking: None,
             is_mouse_held: false,
             screen: Screen::Scene,
             focus: Focus::Panels,
@@ -360,8 +397,11 @@ impl Workspace {
         let scene = self.document.scene();
         let hidden = self.marks.with_contents(Mark::Hidden, scene);
         let wanted = self.stage.wanted_with(&self.selection);
-        let sight = Sight { hidden, window: self.view.window, wanted };
-        let stage = Stage::seen(&self.document.alone(), sight);
+        let middle = self.view.middle_of_scene(false);
+        let sight = Sight { hidden, window: self.view.window, wanted, middle };
+        let mut alone = self.document.alone();
+        alone.chosen.settings.language.clone_from(&self.view.language);
+        let stage = Stage::seen(&alone, sight);
         let mut before = std::mem::replace(&mut self.stage, stage);
         self.stage.keep_particles(&mut before);
         // Loading the main scene too is only needed to judge the cameras of a level.
@@ -370,6 +410,13 @@ impl Workspace {
             && Stage::new(self.document.all()).has_camera();
         self.locked = self.marks.with_contents(Mark::Locked, scene);
         self.measure_texts();
+    }
+
+    /// Shows the scene as seen from closer by, if the view is far away from where it was.
+    pub fn follow_view(&mut self) {
+        if self.stage.is_far_from(self.view.middle_of_scene(false)) {
+            self.look_at_marks();
+        }
     }
 
     /// The sizes of texts depend on the fonts and pictures too.
@@ -389,6 +436,12 @@ impl Workspace {
         let is_on = ids.iter().all(|id| self.marks.is_marked(mark, *id));
         self.marks.set(mark, ids, !is_on);
         self.look_at_marks();
+    }
+
+    /// Whether the program comes from the code as it is now.
+    #[cfg(test)]
+    pub fn is_built(&self) -> bool {
+        self.built_code == code_stamp(&self.folder)
     }
 
     /// Call it every frame. `input` says what the player does in the next tick.
@@ -422,6 +475,7 @@ impl Workspace {
             }
         }
         self.look_at_browse();
+        self.bring_scene();
         let keys = &mut self.keys;
         self.run.update(elapsed, self.view.game_window, || {
             let input = input(keys);
@@ -454,13 +508,25 @@ impl Workspace {
         if self.run.watched().is_none() && !self.selection.is_empty() {
             self.watch_selection();
         }
-        if self.refreshed.elapsed() > REFRESH_EVERY {
-            self.refreshed = Instant::now();
-            self.look_at_files();
-            self.look_at_others();
-        }
+        self.look_now_and_then();
         if self.safety.is_due() {
             self.update_safety_copy();
+        }
+    }
+
+    /// Looks at the disk now and then. Listing a large project takes a while, so that is done
+    /// on a thread of its own.
+    fn look_now_and_then(&mut self) {
+        if let Some(found) = self.looking.as_ref().and_then(Behind::result) {
+            self.looking = None;
+            self.refreshed = Instant::now();
+            if let Some(on_disk) = found {
+                self.take_files(on_disk);
+                self.look_at_others();
+            }
+        } else if self.looking.is_none() && self.refreshed.elapsed() > REFRESH_EVERY {
+            let folder = self.folder.clone();
+            self.looking = Some(behind::start(move |_| Some(folder.look())));
         }
     }
 
@@ -503,7 +569,11 @@ impl Workspace {
     pub fn update_safety_copy(&mut self) {
         if !self.view.dialogs.has_rescue() {
             let unsaved = self.unsaved();
-            self.safety.write(unsaved);
+            if let Err(error) = self.safety.write(unsaved) {
+                self.complain(format!(
+                    "The safety copy of your unsaved work cannot be written: {error}"
+                ));
+            }
         }
     }
 
@@ -622,6 +692,49 @@ impl Workspace {
         }
     }
 
+    /// Shows a map that was just painted, without building the whole stage anew, which takes
+    /// long for a large map. `before` is the revision of the document before it was painted.
+    /// Where this is not possible, [`Workspace::update_stage`] builds the stage as ever.
+    pub fn show_painted(&mut self, before: u64, map: u32, cells: &Cells) {
+        let is_shown = self.staged.0 == before && self.staged.1 == self.document.name();
+        if !is_shown || !self.stage.repaint(map, cells) {
+            return;
+        }
+        self.staged.0 = self.document.revision();
+        self.measure_texts();
+        self.show_changes_in_game();
+    }
+
+    /// What would make the game run faster. See [`crate::advice`].
+    pub fn advice(&self) -> Vec<Advice> {
+        let measured = self.run.speed().total_of_last(ADVICE_TICKS);
+        let tick_ms = measured.map(|(average, ..)| average);
+        // A second of a run changes little.
+        let of = (self.document.revision(), measured.map(|(_, tick, _)| tick / 60));
+        if let Some((known, advice)) = &*self.advised.borrow()
+            && *known == of
+        {
+            return advice.clone();
+        }
+        let advice = advice_for(self.document.all(), tick_ms, &self.dismissed);
+        *self.advised.borrow_mut() = Some((of, advice.clone()));
+        advice
+    }
+
+    /// Changes the setting that an advice is about.
+    pub fn follow_advice(&mut self, advice: &Advice) {
+        let Some((setting, value)) = advice.change else { return };
+        let mut game = self.document.all().game.clone();
+        if game.set(setting, value).is_ok() {
+            self.change_game(advice.title, game, false);
+        }
+    }
+
+    pub fn dismiss_advice(&mut self, advice: &Advice) {
+        self.dismissed.add(advice.id);
+        *self.advised.borrow_mut() = None;
+    }
+
     /// Follows changes of the document.
     pub fn update_stage(&mut self) {
         let (revision, name) = (self.document.revision(), self.document.name());
@@ -631,6 +744,7 @@ impl Workspace {
             return;
         }
         let name = name.to_owned();
+        let moved = self.moved.take().filter(|(at, _)| *at == revision && self.staged.1 == name);
         if self.staged.1 != name {
             // The objects of another scene can have the same ids, and would get its particles.
             self.stage = Stage::new(&Scene::default());
@@ -643,10 +757,14 @@ impl Workspace {
             self.open_scenes.push(name.clone());
         }
         self.staged = (revision, name);
-        self.look_at_marks();
+        if moved.is_some_and(|(_, changed)| self.stage.follow(&self.document, &changed)) {
+            self.measure_texts();
+        } else {
+            self.look_at_marks();
+        }
         self.look_at_defaults();
-        let scene = self.document.scene();
-        self.selection.retain(|id| scene.get(*id).is_some());
+        let document = &self.document;
+        self.selection.retain(|id| document.object(*id).is_some());
         if has_changed {
             self.show_changes_in_game();
         }
@@ -664,6 +782,12 @@ impl Workspace {
         }
     }
 
+    /// Shows everything in the language that was chosen, also in a run.
+    pub fn look_again(&mut self) {
+        self.look_at_marks();
+        self.show_changes_in_game();
+    }
+
     /// Shows interfaces in a window of another shape.
     pub fn change_window(&mut self) {
         self.view.window = self.view.window.next();
@@ -678,6 +802,14 @@ impl Workspace {
             self.know_actions();
         } else if !self.builder.is_behind() {
             self.know_actions();
+            // Writing all scenes takes long in a large project, so that it is only done when
+            // the game can take them, and not for every step of a drag.
+            self.run.expect_scene();
+        }
+    }
+
+    fn bring_scene(&mut self) {
+        if self.run.wants_scene() {
             let scene = self.scene_to_play(self.run.chosen_before());
             self.run.change_scene(scene, &self.document.all().actions);
         }
@@ -765,6 +897,11 @@ impl Workspace {
         self.file.damaged()
     }
 
+    /// The state of the document that the stage shows, and the name of the scene.
+    pub fn staged_from(&self) -> (u64, String) {
+        self.staged.clone()
+    }
+
     /// Whether all scenes and sheets are saved.
     pub fn are_scenes_saved(&self) -> bool {
         self.file.is_saved(&self.document)
@@ -776,6 +913,14 @@ impl Workspace {
 
     pub fn is_game_saved(&self) -> bool {
         self.file.is_game_saved(&self.document)
+    }
+
+    pub fn is_table_saved(&self, name: &str) -> bool {
+        self.file.is_table_saved(&self.document, name)
+    }
+
+    pub fn is_language_saved(&self, code: &str) -> bool {
+        self.file.is_language_saved(&self.document, code)
     }
 
     pub fn are_actions_saved(&self) -> bool {
@@ -979,8 +1124,8 @@ impl Workspace {
             if !has(component) {
                 changes.push(Change::AddPart { object: *object, place, part });
             }
-            // A hinge only holds things that move.
-            if component == "hinge" && !has("body") {
+            // A hinge and a rail only hold things that move.
+            if (component == "hinge" || component == "rail") && !has("body") {
                 let part = Part { component: "body".to_owned(), fields: Vec::new() };
                 changes.push(Change::AddPart { object: *object, place, part });
             }
@@ -1088,11 +1233,34 @@ impl Workspace {
         self.apply(&name, changes, gesture);
     }
 
+    /// Ties the far end of ropes to the middle of another object, or to the background, where
+    /// that end is now.
+    pub fn tie_ropes(&mut self, values: Vec<(u32, String)>) {
+        let mut changes = Vec::new();
+        for (object, to) in values {
+            let position = self.stage.position(object);
+            let loose = self
+                .stage
+                .rope_ends(object)
+                .map(|[_, far]| [far[0] - position[0], far[1] - position[1]]);
+            let there = if to.is_empty() { loose } else { Some([0.0; 2]) };
+            changes.extend(
+                there.map(|there| stage::set(object, "rope", "there", stage::vector(there))),
+            );
+            changes.push(stage::set(object, "rope", "to", to));
+        }
+        self.apply("Tie the rope", changes, None);
+    }
+
     pub fn apply(&mut self, name: &str, changes: Vec<Change>, gesture: Option<u64>) {
+        // Moving and resizing are shown without reading everything again.
+        let is_staged = self.staged.0 == self.document.revision();
+        let moved = followable(&changes).filter(|_| is_staged);
         match gesture {
             Some(gesture) => self.document.apply_during(gesture, name, changes),
             None => self.document.apply(name, changes),
         };
+        self.moved = moved.map(|ids| (self.document.revision(), ids));
     }
 
     /// Gives these fields of all selected objects their defaults.
@@ -1121,9 +1289,7 @@ impl Workspace {
     /// An object of the open scene. The stage knows its place, which saves going through a
     /// large scene for each of many objects. The scene may have changed since.
     pub fn object(&self, id: u32) -> Option<&SceneObject> {
-        let scene = self.document.scene();
-        let known = self.stage.place_in_scene(id).and_then(|place| scene.objects.get(place));
-        known.filter(|object| object.id == id).or_else(|| scene.get(id))
+        self.document.object(id)
     }
 
     pub fn selected(&self) -> impl Iterator<Item = &SceneObject> {
@@ -1148,9 +1314,7 @@ impl Workspace {
     /// "Lantern", or "3 objects".
     pub fn selection_name(&self) -> String {
         match self.selection.as_slice() {
-            [id] => {
-                self.document.scene().get(*id).map_or(String::new(), |object| object.name.clone())
-            }
+            [id] => self.object(*id).map_or(String::new(), |object| object.name.clone()),
             many => format!("{} objects", many.len()),
         }
     }
@@ -1195,7 +1359,7 @@ impl Workspace {
         &mut self,
         name: &str,
         parent: Option<u32>,
-        position: [f32; 2],
+        position: At,
         parts: Vec<Part>,
     ) -> u32 {
         self.add_object_with(name, parent, position, parts, Vec::new())
@@ -1206,7 +1370,7 @@ impl Workspace {
         &mut self,
         name: &str,
         parent: Option<u32>,
-        position: [f32; 2],
+        position: At,
         parts: Vec<Part>,
         more: Vec<Change>,
     ) -> u32 {
@@ -1238,7 +1402,7 @@ impl Workspace {
 
     /// Adds copied objects, and selects them. Returns whether the text was one.
     /// `at` is where their middle goes, if not where they were copied.
-    pub fn paste(&mut self, text: &str, at: Option<[f32; 2]>) -> bool {
+    pub fn paste(&mut self, text: &str, at: Option<At>) -> bool {
         if let Some(reason) = self.document.cycle_in(text) {
             self.complain(reason);
             return true;
@@ -1250,17 +1414,17 @@ impl Workspace {
         let Some(at) = at else { return true };
         self.update_stage();
         let moved = self.document.outermost(&self.selection);
-        let centers: Vec<[f32; 2]> = moved.iter().map(|id| self.stage.bounds(*id).center).collect();
+        let centers: Vec<At> = moved.iter().map(|id| self.stage.bounds(*id).center).collect();
         let middle = [0, 1].map(|axis| {
             let values = || centers.iter().map(|center| center[axis]);
-            (values().fold(f32::MAX, f32::min) + values().fold(f32::MIN, f32::max)) / 2.0
+            (values().fold(f64::MAX, f64::min) + values().fold(f64::MIN, f64::max)) / 2.0
         });
         let place = |id: &u32| {
             let position = self.stage.position(*id);
             let goal = [0, 1].map(|axis| position[axis] + at[axis] - middle[axis]);
             (*id, goal)
         };
-        let goals: Vec<(u32, [f32; 2])> = moved.iter().map(place).collect();
+        let goals: Vec<(u32, At)> = moved.iter().map(place).collect();
         let changes = self.stage.move_all(&self.document, &goals, None);
         self.document.apply_during(gesture, "Paste", changes);
         true
@@ -1284,7 +1448,9 @@ impl Workspace {
 
 /// Reads what was typed into a field. Returns nothing if it does not fit.
 pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
-    use lindworm_world::{Angle, Cells, Color, Fx, Layers, Path, Points, Vec2};
+    use lindworm_world::{
+        Angle, Cells, Color, Fx, Layers, Path, Points, Vec2, list_item, split_list,
+    };
     match kind {
         FieldKind::Number => stage::check::<Fx>(text),
         FieldKind::Whole => stage::check::<i64>(text),
@@ -1296,8 +1462,27 @@ pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
         FieldKind::Points => stage::check::<Points>(text),
         FieldKind::Path => stage::check::<Path>(text),
         FieldKind::Layers => stage::check::<Layers>(text),
+        FieldKind::List(inner) => {
+            let items = split_list(text)?;
+            let items: Option<Vec<String>> = items.iter().map(|item| check(inner, item)).collect();
+            Some(items?.iter().map(|item| list_item(item)).collect::<Vec<_>>().join(", "))
+        }
         _ => Some(text.to_owned()),
     }
+}
+
+/// The fields that these changes set, if all of them are ones that the stage can follow.
+fn followable(changes: &[Change]) -> Option<Vec<Followed>> {
+    let followed = |change: &Change| match change {
+        Change::SetField { object, component, field, value }
+            if value.is_some() && can_follow(component, field) =>
+        {
+            let (component, field) = (component.clone(), field.clone());
+            Some(Followed { object: *object, component, field })
+        }
+        _ => None,
+    };
+    changes.iter().map(followed).collect()
 }
 
 #[cfg(test)]

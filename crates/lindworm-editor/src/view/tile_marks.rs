@@ -1,14 +1,15 @@
 //! What the tiles of a picture are, for all maps: which parts of them are solid, which ones
 //! belong to the same kind, and which ones move.
 
-use lindworm_draw::Color;
+use lindworm_draw::{Color, Spot};
 use lindworm_link::number;
 use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
-use lindworm_world::{Fx, Joints, Sheet, TileForm, TileKind, is_clip_name};
+use lindworm_world::{Fx, Grid, Joints, Sheet, TileForm, TileKind, is_clip_name};
 
 use super::picture::{
     Step, cell, draw_cuts, frame_at, place_picture, show_faint, speed_field, whole_number,
 };
+use super::tile_cells::{CellArea, draw_cells};
 use crate::layout::{self, Layout};
 use crate::motions::{Motion, motion_of, set_motion};
 use crate::stage::decimal;
@@ -22,6 +23,14 @@ pub enum Mode {
     Solid,
     Kinds,
     Moving,
+    Far,
+}
+
+/// What a click on a tile changes about how it is seen far out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FarMark {
+    Visible,
+    Color,
 }
 
 pub struct MarkState {
@@ -34,6 +43,9 @@ pub struct MarkState {
     layout: Option<Layout>,
     /// How the tiles move that are marked next.
     motion: Motion,
+    far: FarMark,
+    /// The color that the next tiles get far out.
+    color: lindworm_world::Color,
     /// Whether the stroke over the picture adds marks, and does not remove them.
     adds: bool,
     last: Option<i32>,
@@ -47,6 +59,8 @@ impl Default for MarkState {
             kind: 0,
             layout: None,
             motion: Motion { frames: 4, step: 1, speed: Fx::int(8) },
+            far: FarMark::Visible,
+            color: lindworm_world::Color::hex(0x8a_5a2b),
             adds: true,
             last: None,
         }
@@ -61,8 +75,12 @@ pub fn show_modes(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) {
         (Mode::Solid, "Solid", "Tiles that things in a map cannot go through"),
         (Mode::Kinds, "Kinds", "Tiles that find their edges by themselves, such as a wall"),
         (Mode::Moving, "Moving", "Tiles that show several frames in turn, such as water"),
+        (Mode::Far, "Far out", "How tiles look on a map that is drawn very small"),
     ] {
         let width = ui.text_width(name, Style::Body) + 20.0;
+        if width > row.width {
+            row = rest.cut_top(30.0).inset(12.0, 1.0);
+        }
         let button = row.cut_left(width);
         row.cut_left(4.0);
         let look = if state.mode == mode { Button::Raised } else { Button::Plain };
@@ -80,16 +98,23 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut
     let (whole, area, spot) = place_picture(workspace, ui, rest, sheet)?;
     ui.picture(whole, spot, workspace.is_smooth(sheet));
     draw_cuts(ui, area, sheet);
+    draw_cells(ui, area, sheet, spot);
     // Marks can be left from when the picture was cut into more tiles. They would be
     // drawn over what is below the picture.
     let count = sheet.count();
     let state = &mut workspace.view.shown_file.picture.marks;
     if mode == Mode::Solid {
         for (number, form) in sheet.forms.iter().filter(|(number, _)| **number < count) {
-            fill_form(ui, cell(area, sheet, *number), *form, ui.theme.good.opacity(0.5));
+            let cell = CellArea::of(area, sheet, spot, *number);
+            cell.fill_form(ui, *form, ui.theme.good.opacity(0.5));
         }
         let step = mark_solid(ui, area, sheet, state);
-        return show_forms(ui, rest, state).or(step);
+        return show_forms(ui, rest, sheet.grid, state).or(step);
+    }
+    if mode == Mode::Far {
+        draw_far(ui, area, sheet);
+        let step = mark_far(ui, area, sheet, state);
+        return show_far(ui, rest, sheet, state).or(step);
     }
     if mode == Mode::Moving {
         draw_moving(ui, area, sheet);
@@ -99,10 +124,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut
     state.kind = state.kind.min(sheet.kinds.len().saturating_sub(1));
     if let Some(kind) = sheet.kinds.get(state.kind) {
         for (number, joints) in kind.tiles.iter().filter(|(number, _)| *number < count) {
-            draw_joints(ui, cell(area, sheet, *number), *joints);
+            draw_joints(ui, CellArea::of(area, sheet, spot, *number), sheet.grid, *joints);
         }
     }
-    let step = mark_kind(ui, area, sheet, state);
+    let step = mark_kind(ui, area, spot, sheet, state);
     let is_small = area.width / (sheet.columns as f32) < 20.0;
     show_kinds(ui, rest, sheet, state, is_small).or(step)
 }
@@ -202,12 +227,117 @@ fn show_motion(ui: &mut Ui, rest: &mut Rect, sheet: &Sheet, state: &mut MarkStat
     None
 }
 
+/// Filled where a tile stays visible, and with a spot of its own color far out.
+fn draw_far(ui: &mut Ui, area: Rect, sheet: &Sheet) {
+    for tile in 0..sheet.count() {
+        let cell = cell(area, sheet, tile);
+        if sheet.important.contains(&tile) {
+            ui.fill(cell, ui.accent.opacity(0.45));
+        }
+        if let Some(color) = sheet.map_colors.get(&tile) {
+            let side = (cell.width.min(cell.height) * 0.5).max(4.0);
+            let spot = Rect::new(cell.right() - side, cell.bottom() - side, side, side);
+            ui.fill(spot, Color(color.0));
+        }
+    }
+}
+
+fn mark_far(ui: &mut Ui, area: Rect, sheet: &mut Sheet, state: &mut MarkState) -> Step {
+    let pointed = frame_at(area, sheet, ui.input.mouse);
+    let mut about = format!("Tile {pointed}");
+    if sheet.important.contains(&pointed) {
+        about += ", stays visible";
+    }
+    if let Some(color) = sheet.map_colors.get(&pointed) {
+        about += &format!(", color {:06x}", Color(color.0).to_hex());
+    }
+    ui.tip(cell(area, sheet, pointed), &about);
+    let is_start = ui.clicks(area);
+    let tiles = stroke(ui, area, sheet, state)?;
+    match state.far {
+        FarMark::Visible => {
+            if is_start {
+                state.adds = !sheet.important.contains(&pointed);
+            }
+            let before = sheet.important.clone();
+            for tile in tiles {
+                match state.adds {
+                    true => sheet.important.insert(tile),
+                    false => sheet.important.remove(&tile),
+                };
+            }
+            (sheet.important != before).then_some("Mark tiles that stay visible")
+        }
+        FarMark::Color => {
+            if is_start {
+                // A second click with the same color takes it away again.
+                state.adds = sheet.map_colors.get(&pointed) != Some(&state.color);
+            }
+            let before = sheet.map_colors.clone();
+            for tile in tiles {
+                match state.adds {
+                    true => sheet.map_colors.insert(tile, state.color),
+                    false => sheet.map_colors.remove(&tile),
+                };
+            }
+            (sheet.map_colors != before).then_some("Change the color far out")
+        }
+    }
+}
+
+/// What the next click gives to a tile.
+fn show_far(ui: &mut Ui, rest: &mut Rect, sheet: &Sheet, state: &mut MarkState) -> Step {
+    let mut row = rest.cut_top(28.0).inset(12.0, 0.0);
+    for (mark, name, tip) in [
+        (FarMark::Visible, "Stays visible", "Such as roads: one tile among many is not lost"),
+        (FarMark::Color, "Color", "A color in place of the mean of the pixels of a tile"),
+    ] {
+        let width = ui.text_width(name, Style::Body) + 20.0;
+        let button = row.cut_left(width);
+        row.cut_left(4.0);
+        let look = if state.far == mark { Button::Raised } else { Button::Plain };
+        ui.tip(button, tip);
+        if ui.button(button, look, None, name) {
+            state.far = mark;
+        }
+    }
+    rest.cut_top(5.0);
+    let text = match state.far {
+        FarMark::Visible => {
+            "Drag over the tiles that stay visible on a map that is drawn very small. This counts \
+             for every map with the picture."
+        }
+        FarMark::Color => {
+            let id = Id::new(("far color", &sheet.picture));
+            let row = rest.cut_top(26.0).inset(12.0, 0.0);
+            let shown = Some(Color(state.color.0));
+            if let Some(Ok(color)) = ui.color_field(id, row, shown, "") {
+                state.color = lindworm_world::Color(color.0);
+            }
+            rest.cut_top(5.0);
+            "Drag over the tiles that have this color on a map that is drawn very small. All others \
+             show the mean color of their pixels."
+        }
+    };
+    show_faint(ui, rest, text);
+    None
+}
+
+/// A hexagon is only solid as a whole.
+fn forms_for(grid: Grid) -> impl Iterator<Item = TileForm> {
+    let is_whole = |form: &TileForm| ["full", "platform"].contains(&form.name());
+    TileForm::all().filter(move |form| !grid.is_hexagon() || is_whole(form))
+}
+
 /// The forms to choose from.
-fn show_forms(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) -> Step {
+fn show_forms(ui: &mut Ui, rest: &mut Rect, grid: Grid, state: &mut MarkState) -> Step {
     const SIDE: f32 = 26.0;
     let mut row = Rect::default();
-    let nothing = std::iter::once(None);
-    for (place, form) in nothing.chain(TileForm::all().map(Some)).enumerate() {
+    let forms = std::iter::once(None).chain(forms_for(grid).map(Some));
+    if state.form.is_some_and(|form| forms_for(grid).all(|other| other != form)) {
+        state.form = Some(TileForm::FULL);
+    }
+    for (place, form) in forms.enumerate() {
         if place % 9 == 0 {
             row = rest.cut_top(SIDE + 3.0).inset(12.0, 0.0);
         }
@@ -219,7 +349,7 @@ fn show_forms(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) -> Step {
         let inside = button.inset(5.0, 5.0);
         match form {
             Some(form) => {
-                fill_form(ui, inside, form, ui.theme.good);
+                CellArea::sample(button, grid).fill_form(ui, form, ui.theme.good);
                 let solid = if form.is_platform() { "Only from above" } else { "Solid" };
                 ui.tip(button, &format!("{solid}: {}", form.name()));
             }
@@ -243,84 +373,32 @@ fn show_forms(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) -> Step {
     None
 }
 
-/// Fills the solid part of a tile, line by line. Of a platform, only the top is strong.
-fn fill_form(ui: &mut Ui, area: Rect, form: TileForm, color: Color) {
-    let corners = form.corners();
-    let strong = color;
-    let color = if form.is_platform() { color.opacity(0.4) } else { color };
-    let lines = area.height.round().max(1.0);
-    for line in 0..lines as i32 {
-        // From the bottom, in halves of a tile.
-        let y = (line as f32 + 0.5) / lines * 2.0;
-        let (mut left, mut right) = (f32::MAX, f32::MIN);
-        for (place, start) in corners.iter().enumerate() {
-            let end = corners[(place + 1) % corners.len()];
-            let [[x0, y0], [x1, y1]] = [*start, end].map(|corner| corner.map(f32::from));
-            if (y0 - y) * (y1 - y) < 0.0 {
-                let x = x0 + (x1 - x0) * (y - y0) / (y1 - y0);
-                (left, right) = (left.min(x), right.max(x));
-            }
-        }
-        if left < right {
-            let height = area.height / lines;
-            let part = Rect {
-                left: area.left + left / 2.0 * area.width,
-                top: area.bottom() - (line as f32 + 1.0) * height,
-                width: (right - left) / 2.0 * area.width,
-                height,
-            };
-            ui.fill(part, color);
-        }
-    }
-    if form.is_platform() {
-        draw_top(ui, area, form, strong);
-    }
-}
-
-/// The side of a platform that holds things.
-fn draw_top(ui: &mut Ui, area: Rect, form: TileForm, color: Color) {
-    let place = |[x, y]: [i8; 2]| {
-        let [x, y] = [x, y].map(|half| f32::from(half) / 2.0);
-        [area.left + x * area.width, area.bottom() - y * area.height]
-    };
-    let corners = form.corners();
-    for (start, end) in corners.iter().zip(corners.iter().cycle().skip(1)) {
-        // They go around counterclockwise, so the top goes to the left.
-        if end[0] < start[0] {
-            ui.line(place(*start), place(*end), (area.height / 6.0).max(2.0), color);
-        }
-    }
-}
-
-/// The part of a tile that stands for one of its neighbors, or for itself.
-fn part_of(area: Rect, [x, y]: [i32; 2]) -> Rect {
-    let [width, height] = [area.width / 3.0, area.height / 3.0];
-    let left = area.left + (x + 1) as f32 * width;
-    Rect::new(left, area.top + (1 - y) as f32 * height, width, height)
-}
-
-fn draw_joints(ui: &mut Ui, area: Rect, joints: Joints) {
+fn draw_joints(ui: &mut Ui, cell: CellArea, grid: Grid, joints: Joints) {
     let color = ui.accent.opacity(0.6);
-    ui.fill(part_of(area, [0, 0]), color);
-    for place in Joints::PLACES.into_iter().filter(|place| joints.has(*place)) {
-        ui.fill(part_of(area, place), color);
+    cell.fill_part(ui, [0, 0], color);
+    for place in grid.places().filter(|place| joints.has(*place)) {
+        cell.fill_part(ui, place, color);
     }
 }
 
 /// A click in the middle of a tile puts it into the kind. One at its edge says that the
 /// kind goes on there.
-fn mark_kind(ui: &mut Ui, area: Rect, sheet: &mut Sheet, state: &mut MarkState) -> Step {
+fn mark_kind(
+    ui: &mut Ui,
+    area: Rect,
+    spot: Spot,
+    sheet: &mut Sheet,
+    state: &mut MarkState,
+) -> Step {
     if sheet.kinds.is_empty() {
         return None;
     }
     let pointed = frame_at(area, sheet, ui.input.mouse);
     if let Some(layout) = state.layout {
-        return place_layout(ui, area, sheet, state, layout);
+        return place_layout(ui, area, spot, sheet, state, layout);
     }
     let tile = cell(area, sheet, pointed);
-    let part = [ui.input.mouse[0] - tile.left, tile.bottom() - ui.input.mouse[1]];
-    let third = |at: f32, side: f32| ((at / side * 3.0).floor() as i32 - 1).clamp(-1, 1);
-    let place = [third(part[0], tile.width), third(part[1], tile.height)];
+    let place = CellArea::of(area, sheet, spot, pointed).part_at(ui.input.mouse);
     ui.tip(tile, &format!("Tile {pointed}"));
     let is_start = ui.clicks(area);
     let is_marked = |sheet: &Sheet| {
@@ -343,6 +421,7 @@ fn mark_kind(ui: &mut Ui, area: Rect, sheet: &mut Sheet, state: &mut MarkState) 
 fn place_layout(
     ui: &mut Ui,
     area: Rect,
+    spot: Spot,
     sheet: &mut Sheet,
     state: &mut MarkState,
     layout: Layout,
@@ -354,7 +433,7 @@ fn place_layout(
     let tiles = layout.tiles(sheet, frame_at(area, sheet, ui.input.mouse));
     if ui.hovers(area) {
         for (tile, joints) in &tiles {
-            draw_joints(ui, cell(area, sheet, *tile), *joints);
+            draw_joints(ui, CellArea::of(area, sheet, spot, *tile), sheet.grid, *joints);
         }
     }
     if !ui.clicks(area) {
@@ -412,14 +491,22 @@ fn show_kinds(
         show_faint(ui, rest, text);
         return step;
     }
-    show_layouts(ui, rest, sheet, state);
+    // Pictures for other grids have no usual order.
+    let has_layouts = sheet.grid == Grid::Square;
+    if has_layouts {
+        show_layouts(ui, rest, sheet, state);
+    } else {
+        state.layout = None;
+    }
     let text = if state.layout.is_some() {
         "Now click where the block begins in the picture, at its upper left tile."
     } else if is_small {
         "The tiles are small here. Drag the edge of this panel to make it wider."
-    } else {
+    } else if has_layouts {
         "Click the middle of a tile to add it, and its edges and corners where the kind goes on. \
          Or start with a layout."
+    } else {
+        "Click the middle of a tile to add it, and its edges where the kind goes on."
     };
     show_faint(ui, rest, text);
     step

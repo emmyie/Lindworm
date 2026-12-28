@@ -20,4 +20,6 @@ object 00000001 Chaser
     gravity 0
     upright true
     weight 0.5
+  pathfinder
+    grip 0.083
   chaser

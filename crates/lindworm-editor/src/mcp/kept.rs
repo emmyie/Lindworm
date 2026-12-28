@@ -24,7 +24,7 @@ impl Repeat {
         inputs: Vec<Inputs>,
     ) -> Result<Repeat, String> {
         let mut game = Game::start(folder, build)?;
-        let repeated = game.run(seed, scene, inputs.clone())?;
+        let repeated = game.run(seed, scene, inputs.clone(), &mut |_| true)?;
         Ok(Repeat { game, repeated, seed, scene: scene.to_owned(), inputs })
     }
 
@@ -84,7 +84,6 @@ impl Kept {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::cell::RefCell;
     use std::path::Path;
     use std::sync::mpsc;
     use std::time::{Duration, SystemTime};
@@ -92,7 +91,7 @@ pub(super) mod tests {
 
     use serde_json::{Value, json};
 
-    use super::super::{Home, answer_all, tools};
+    use super::super::{Home, answer_all, protocol, tools};
     use crate::project::Folder;
     use crate::runs::{Player, Runs, SavedRun};
 
@@ -100,7 +99,7 @@ pub(super) mod tests {
     /// they use something outside of the game.
     const RULES: &str = r#"
 fn walk(world: &mut World) {
-    static OUTSIDE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    static OUTSIDE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     if world.tick == 1 {
         // For the test to end or to stop the process of the game.
         let _ = std::fs::write("pid", std::process::id().to_string());
@@ -120,7 +119,8 @@ fn walk(world: &mut World) {
 "#;
 
     pub(in crate::mcp) fn server(root: &Path) -> Home {
-        Home { folder: root.to_owned(), recent: Vec::new, kept: RefCell::default() }
+        let (kept, calls) = Default::default();
+        Home { folder: root.to_owned(), recent: Vec::new, kept, calls }
     }
 
     pub(in crate::mcp) fn ask(
@@ -180,6 +180,31 @@ fn walk(world: &mut World) {
     fn play(home: &Home, ticks: u32, held: &[&str]) {
         let inputs = json!([{ "ticks": ticks, "held": held }]);
         ask(home, "play", &json!({ "inputs": inputs })).unwrap();
+    }
+
+    #[test]
+    fn a_long_play_says_how_far_it_is_and_ends_once_it_is_given_up() {
+        let root = std::env::temp_dir().join(format!("lindworm-long-ai-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        Folder::create(&root, "Long").unwrap();
+        let mut home = server(&root);
+        let given_up = home.calls.given_up.clone();
+        home.calls.tell = Box::new(move |message| {
+            assert_eq!(message["method"], "notifications/progress");
+            let cancel = json!({ "requestId": 5 });
+            given_up.notice(
+                &json!({ "method": "notifications/cancelled", "params": cancel }).to_string(),
+            );
+        });
+        // Far too long to be waited for.
+        let arguments = json!({ "inputs": [{ "ticks": 100_000_000 }] });
+        let meta = json!({ "progressToken": "p" });
+        let params = json!({ "name": "play", "arguments": arguments, "_meta": meta });
+        let call = json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params });
+        assert_eq!(protocol::answer(&call.to_string(), &home), None);
+        let runs = Runs::of(&Folder::open(&root).unwrap());
+        assert!(runs.load("ai-1").is_err(), "nothing was kept");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

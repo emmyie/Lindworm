@@ -5,8 +5,10 @@
 //! process, see `run`.
 
 mod actions;
+mod advice;
 mod app;
 mod assets;
+mod behind;
 mod browse;
 mod brush;
 mod checks;
@@ -18,12 +20,15 @@ mod filing;
 mod findings;
 mod fonts;
 mod game_settings;
+mod import;
 mod job;
 mod keys;
+mod languages;
 mod layout;
 mod lock;
 mod marks;
 mod mcp;
+mod memory;
 mod motions;
 mod names;
 mod outline;
@@ -45,6 +50,7 @@ mod sounds;
 mod speed;
 mod stage;
 mod stats;
+mod tables;
 #[cfg(test)]
 mod tests;
 mod themes;
@@ -52,6 +58,7 @@ mod themes;
 mod trial;
 mod upgrade;
 mod used;
+mod values;
 mod view;
 mod workspace;
 

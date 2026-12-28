@@ -6,8 +6,9 @@ use lindworm_world::Part;
 use crate::actions::part;
 use crate::assets::{Asset, KnownFiles};
 use crate::names::title;
+use crate::outline::At;
 use crate::project::files::name;
-use crate::project::{FileEntry, Folder};
+use crate::project::{Folder, OnDisk};
 use crate::workspace::Workspace;
 
 /// A new text gets a font with small letters.
@@ -34,10 +35,15 @@ impl FontFiles {
         self.files.problem(name)
     }
 
+    /// Changes together with the files of this kind.
+    pub fn version(&self) -> u64 {
+        self.files.version()
+    }
+
     /// Loads what is new or has changed.
-    pub fn refresh(&mut self, folder: &Folder, files: &[FileEntry]) {
+    pub fn refresh(&mut self, folder: &Folder, on_disk: &OnDisk) {
         let loaded = &mut self.loaded;
-        self.files.refresh(Asset::Font, folder, files, |name, file| match file {
+        self.files.refresh(Asset::Font, folder, on_disk, |name, file| match file {
             Some(file) => loaded.add(name, file),
             None => {
                 loaded.remove(name);
@@ -54,7 +60,7 @@ impl Workspace {
     }
 
     /// Adds a text that is written with a font.
-    pub fn add_font_object(&mut self, font: &str, at: [f32; 2]) {
+    pub fn add_font_object(&mut self, font: &str, at: At) {
         let file = name(font);
         let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
         self.add_object(&title(stem), None, at, vec![part("text", &[("font", font)])]);

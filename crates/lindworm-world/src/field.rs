@@ -27,7 +27,10 @@ pub enum Kind {
     /// In degrees.
     Angle,
     Color,
+    /// Words that the player sees, and that can be translated.
     Text,
+    /// A text for the rules, which nobody sees.
+    Name,
     /// The name of a file in the folder `pictures`.
     Picture,
     /// The name of a file in the folder `sounds`.
@@ -50,8 +53,24 @@ pub enum Kind {
     Object,
     /// One of these.
     Choice(&'static [&'static str]),
+    /// The name of a row in this table, or empty.
+    Row(&'static str),
+    /// Several of these, with commas between them.
+    List(&'static Kind),
     /// Only for rules. It can be read, but not written.
     Hidden,
+}
+
+impl Kind {
+    /// What the kind of a text is with `#[name]`.
+    #[doc(hidden)]
+    pub const fn as_name(self) -> Kind {
+        match self {
+            Kind::Text => Kind::Name,
+            Kind::List(Kind::Text) => Kind::List(&Kind::Name),
+            other => other,
+        }
+    }
 }
 
 /// A type that a component can use for its fields.
@@ -78,13 +97,15 @@ pub fn write_field<T: FieldValue>(
     objects: &Objects,
 ) -> Result<(), String> {
     let expected = match T::KIND {
-        Kind::Number => "a number from -32768 to 32767",
+        Kind::List(_) => "a list with commas between its values",
+        Kind::Row(_) => "the name of a row",
+        Kind::Number => "a number from -2147483648 to 2147483647",
         Kind::Whole => "a whole number that fits",
         Kind::Switch => "`true` or `false`",
-        Kind::Vector => "two numbers from -32768 to 32767",
+        Kind::Vector => "two numbers from -2147483648 to 2147483647",
         Kind::Angle => "an angle in degrees",
         Kind::Color => "a color such as `ffdf9a`",
-        Kind::Text => "a text",
+        Kind::Text | Kind::Name => "a text",
         Kind::Picture => "the name of a picture",
         Kind::Sound => "the name of a sound",
         Kind::Font => "the name of a font",
@@ -253,7 +274,9 @@ mod tests {
     #[test]
     fn numbers_are_as_short_as_someone_would_write_them() {
         let objects = Objects::new();
-        for text in ["0", "0.2", "0.35", "-1.05", "10", "120.7", "32767.5", "0.00001"] {
+        for text in
+            ["0", "0.2", "0.35", "-1.05", "10", "120.7", "32767.5", "0.00001", "2000000000.3"]
+        {
             let number = Fx::from_text(text, &objects).unwrap();
             assert_eq!(number.to_text(&objects), text);
         }
@@ -266,7 +289,7 @@ mod tests {
     #[test]
     fn no_number_is_lost_as_text() {
         let objects = Objects::new();
-        for raw in (-70_000..70_000).chain([i32::MIN, i32::MAX]) {
+        for raw in (-70_000..70_000).chain([Fx::MIN.raw(), Fx::MAX.raw()]) {
             let number = Fx::from_raw(raw);
             assert_eq!(Fx::from_text(&number.to_text(&objects), &objects), Some(number));
         }

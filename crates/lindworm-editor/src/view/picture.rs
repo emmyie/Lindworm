@@ -8,6 +8,7 @@ use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, U
 use lindworm_world::{Clip, Fx, Sheet};
 
 use super::shown::show_note;
+use super::tile_cells;
 use super::tile_marks::{self, MarkState, Mode};
 use crate::stage::decimal;
 use crate::workspace::Workspace;
@@ -19,6 +20,8 @@ const HIGHEST: f32 = 300.0;
 const AROUND: f32 = 4.0;
 const CARD: f32 = 98.0;
 const PREVIEW: f32 = 54.0;
+/// How many pixels of the screen a frame needs along a side to get marks and lines.
+const MARKED_FRAME: f32 = 4.0;
 /// How long the last frame stays before an animation that does not repeat is
 /// shown again, in seconds.
 const PAUSE: f32 = 0.7;
@@ -98,7 +101,7 @@ fn show_size(workspace: &Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet)
 
 /// Only to find the place of a frame. Whether it is smooth, whoever draws it has to know.
 pub(super) fn frame_of(sheet: &Sheet, number: i32) -> FrameInfo {
-    let (picture, columns, rows) = (sheet.picture.clone(), sheet.columns, sheet.rows);
+    let (picture, columns, rows) = (sheet.picture.as_str().into(), sheet.columns, sheet.rows);
     FrameInfo { picture, columns, rows, number, ..FrameInfo::default() }
 }
 
@@ -166,16 +169,27 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
     let (whole, area, spot) = place_picture(workspace, ui, rest, sheet)?;
     let place = workspace.view.shown_file.picture.clip;
     let marked = sheet.clips.get(place);
-    let numbers = marked.map_or(0..0, |clip| clip.first..clip.last.min(sheet.count() - 1) + 1);
+    let mut numbers = marked.map_or(0..0, |clip| clip.first..clip.last.min(sheet.count() - 1) + 1);
+    // Marks and lines on frames of a few pixels would cover the picture, and a picture can
+    // have millions of frames.
+    let [across, down] = [area.width / sheet.columns as f32, area.height / sheet.rows as f32];
+    let is_marked = across.min(down) >= MARKED_FRAME;
+    if !is_marked {
+        numbers = 0..0;
+    }
     for number in numbers.clone() {
         ui.fill(cell(area, sheet, number), ui.accent.opacity(0.28));
     }
     ui.picture(whole, spot, workspace.is_smooth(sheet));
-    draw_edges(ui, area, sheet, spot);
     if sheet.count() == 1 {
+        draw_edges(ui, area, sheet, spot);
         return None;
     }
-    draw_cuts(ui, area, sheet);
+    if is_marked {
+        draw_edges(ui, area, sheet, spot);
+        draw_cuts(ui, area, sheet);
+        tile_cells::draw_cells(ui, area, sheet, spot);
+    }
     for number in numbers {
         let shape = ui.shape(cell(area, sheet, number), ui.accent.opacity(0.0));
         ui.push(shape.bordered(1.5, ui.accent));
@@ -259,12 +273,23 @@ fn show_cuts(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mu
             show_note(ui, rest, &text);
         }
     }
+    let is_for_maps = workspace.view.shown_file.picture.marks.mode != Mode::Animations;
+    step = tile_cells::show(ui, rest, sheet, size, is_for_maps).or(step);
     let about = "Blends the pixels of drawn or painted pictures. Pixel art looks best without it";
     let row = labeled(ui, rest, "Smooth", about);
     let is_smooth = workspace.is_smooth(sheet);
     if ui.switch(Id::new(("sheet", &sheet.picture, "smooth")), row, is_smooth) {
         workspace.make_smooth(sheet, !is_smooth);
         step = Some("Change smooth");
+    }
+    let about = "When it is drawn smaller than it is, show single pixels of it and not the mean \
+                 of those next to each other. It flickers as things move, so most pictures are \
+                 better without it";
+    let row = labeled(ui, rest, "Sharp small", about);
+    let id = Id::new(("sheet", &sheet.picture, "sharp_when_small"));
+    if ui.switch(id, row, sheet.sharp_when_small) {
+        sheet.sharp_when_small = !sheet.sharp_when_small;
+        step = Some("Change sharp when small");
     }
     step = show_edge(ui, rest, sheet, size).or(step);
     rest.cut_top(8.0);
@@ -306,7 +331,7 @@ fn show_edge(ui: &mut Ui, rest: &mut Rect, sheet: &mut Sheet, [width, height]: [
 }
 
 /// A row with a label. Returns the space for the value.
-fn labeled(ui: &mut Ui, rest: &mut Rect, label: &str, about: &str) -> Rect {
+pub(super) fn labeled(ui: &mut Ui, rest: &mut Rect, label: &str, about: &str) -> Rect {
     let mut row = rest.cut_top(ROW + 3.0).inset(12.0, 1.5);
     let area = row.cut_left(LABEL_WIDTH);
     ui.text(area.inset(7.0, 0.0), label, Style::Body, ui.theme.text);
@@ -539,9 +564,9 @@ mod tests {
 
     const AREA: Rect = Rect { left: 1000.0, top: 0.0, width: 280.0, height: 720.0 };
     /// Inside of the first frame.
-    const FIRST_FRAME: [f32; 2] = [1060.0, HEADER + 136.0];
-    /// The row below the picture, the columns and the rows.
-    const SMOOTH: [f32; 2] = [1118.0, HEADER + 182.0 + 2.5 * (ROW + 3.0)];
+    const FIRST_FRAME: [f32; 2] = [1060.0, HEADER + 166.0];
+    /// The row below the picture, the columns, the rows and the cells.
+    const SMOOTH: [f32; 2] = [1118.0, HEADER + 212.0 + 3.5 * (ROW + 3.0)];
 
     /// The panel of a picture with four frames and an animation, which an object
     /// plays.

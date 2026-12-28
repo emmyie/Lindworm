@@ -3,9 +3,8 @@
 use lindworm_sim::{Angle, EntityId, Fx, StateHash, StateHasher, Table, Vec2, fx};
 
 use crate::blocks::{distance, moved};
-use crate::{
-    Choice, Color, Component, Objects, Overlay, Place, Shape, TICKS_PER_SECOND, Transition,
-};
+use crate::timer::nearest_ticks_of;
+use crate::{Choice, Color, Component, Objects, Overlay, Place, Shape, Transition};
 
 /// How something gets from one value to another. Rules can use it for anything:
 ///
@@ -182,7 +181,7 @@ impl Tween {
     /// Whether it has come to its end. Something that repeats never does.
     pub fn is_over(&self) -> bool {
         let is_once = matches!(self.plays, Plays::Once | Plays::Backwards);
-        is_once && self.state.ticks >= ticks_of(self.delay) + ticks_of(self.seconds)
+        is_once && self.state.ticks >= nearest_ticks_of(self.delay) + nearest_ticks_of(self.seconds)
     }
 
     /// Plays it again from the beginning. What it has done to the object so far is undone, so
@@ -193,8 +192,8 @@ impl Tween {
 
     /// How much of its values it has after this many ticks.
     fn part_at(&self, ticks: u32) -> Fx {
-        let ticks = ticks.saturating_sub(ticks_of(self.delay));
-        let length = ticks_of(self.seconds).max(1);
+        let ticks = ticks.saturating_sub(nearest_ticks_of(self.delay));
+        let length = nearest_ticks_of(self.seconds).max(1);
         let part = |ticks: u32| self.ease.at(Fx::ratio(ticks as i32, length as i32));
         match self.plays {
             Plays::Once => part(ticks.min(length)),
@@ -249,11 +248,6 @@ impl Tween {
             Fx::ONE.saturating_add(self.opacity.saturating_sub(Fx::ONE).saturating_mul(part));
         *color = mixed.with_opacity(opacity * left.clamp(Fx::ZERO, Fx::ONE));
     }
-}
-
-fn ticks_of(seconds: Fx) -> u32 {
-    let ticks = i64::from(seconds.max(Fx::ZERO).raw()) * i64::from(TICKS_PER_SECOND);
-    ((ticks + i64::from(HALF.raw())) / i64::from(Fx::ONE.raw())) as u32
 }
 
 /// Changes a color as all tweens around an object want it.

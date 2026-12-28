@@ -6,13 +6,12 @@ use core::mem::swap;
 use lindworm_sim::{Angle, Game, Rng, StateHasher, Tick, fx, vec2};
 
 use super::*;
+use crate::physics::{Index, on_line};
 use crate::project::remove_gone;
 use crate::{Body, Pad, Points, Project, Scene, StateHash};
 
 /// `near` as simply as it can be written, which is also how it once was.
 fn plain(blocks: &Blocks, point: Vec2, radius: Fx) -> Vec<EntityId> {
-    let group = Group::empty(blocks.objects);
-
     let (point, radius) = (Fine2::from(point), Fine::from(radius));
     let mut found: Vec<(Fine, EntityId)> = Vec::new();
     for (id, collider) in blocks.collider.iter() {
@@ -21,8 +20,8 @@ fn plain(blocks: &Blocks, point: Vec2, radius: Fx) -> Vec<EntityId> {
         if way.x.abs().max(way.y.abs()) > radius + reach(collider, &place) {
             continue;
         }
-        let parts = group.parts(id, collider, &place);
-        let distances = parts.iter().map(|part| distance(part, &group.solver.movers, point));
+        let parts = still_parts(id, collider, &place);
+        let distances = parts.iter().map(|part| distance(part, point));
         if let Some(distance) = distances.min().filter(|distance| *distance <= radius) {
             found.push((distance, id));
         }
@@ -35,19 +34,22 @@ fn plain(blocks: &Blocks, point: Vec2, radius: Fx) -> Vec<EntityId> {
 fn compare(world: &mut World, point: Vec2, radius: Fx) {
     let expected = plain(&world.blocks(), point, radius);
     assert_eq!(world.near(point, radius), expected, "{radius} around {point:?}");
-    let area = Area::around(point.into(), radius.into());
+
+    // Also what is on a line, some of which are short and some of which go through everything.
+    let way = Fine2::new(Fine::from(radius) * Fine::ratio(20, 1), Fine::ratio(-7, 1));
+    let end = (Fine2::from(point) + way).to_vec();
+    let without = Index::default();
+    let expected = on_line(&Blocks { index: &without, ..world.blocks() }, point, end);
+    assert_eq!(world.on_line(point, end), expected, "from {point:?} to {end:?}");
+
+    let area = once(Area::around(point.into(), radius.into()));
     let has_index = world.__index.maybe_in(area, &world.blocks()).is_some();
     world.log.write(if has_index { "index" } else { "plain" });
 }
 
-/// Makes the index now, if there are enough colliders for one.
+/// Makes the index now, if there are enough objects for one.
 fn make_index(world: &mut World) {
-    // Every table counts as changed then.
-    let _ = world.place.iter_mut();
-    // As if it had asked this often in the last tick.
-    (0..1000).for_each(|_| world.__index.note_question());
-    world.__index.end_system("anyone");
-    world.indexed().begin_system("anyone");
+    world.indexed().begin_system();
 }
 
 fn below(world: &mut World, limit: u32) -> u32 {
@@ -64,7 +66,7 @@ fn vector(world: &mut World, most: Fx) -> Vec2 {
 
 /// Mostly somewhere in the middle, and sometimes at the edge of the world.
 fn some_place(world: &mut World) -> Vec2 {
-    match below(world, 40) {
+    match below(world, 80) {
         0 => Vec2::new(Fx::MAX, Fx::MIN),
         1 => Vec2::new(Fx::MIN, number(world, Fx::MAX)),
         2 => Vec2::ZERO,
@@ -75,7 +77,8 @@ fn some_place(world: &mut World) -> Vec2 {
 fn some_scale(world: &mut World) -> Vec2 {
     match below(world, 40) {
         0 => vec2!(0, 1),
-        1 => vector(world, Fx::MAX),
+        1 if below(world, 2) == 0 => vector(world, Fx::MAX),
+        1 => vector(world, fx!(30000)),
         2..12 => vector(world, fx!(3)),
         12..18 => vec2!(-1, 1),
         _ => vec2!(1, 1),
@@ -365,7 +368,7 @@ fn hash(world: &World) -> u64 {
 }
 
 fn has_index(world: &World) -> bool {
-    let nowhere = Area::around(Fine2::ZERO, Fine::ZERO);
+    let nowhere = once(Area::around(Fine2::ZERO, Fine::ZERO));
     world.__index.maybe_in(nowhere, &world.blocks()).is_some()
 }
 
@@ -397,7 +400,7 @@ fn it_finds_the_same_as_a_look_at_every_collider() {
         }
     }
     assert!(with_index * 2 > all, "the index is hardly used: {with_index} of {all}");
-    assert!(with_index * 10 < all * 9, "it is hardly ever missing: {with_index} of {all}");
+    assert!(all - with_index > 100, "it is hardly ever missing: {with_index} of {all}");
 }
 
 /// An index that is there or not must not change what happens.
@@ -481,34 +484,36 @@ fn it_sees_every_kind_of_change_at_once() {
     assert!(!is_at(&world, 100));
 }
 
-/// It is not known who changed then, so there is no index until the next one is made.
+/// It is not known who changed then, so the index has to look at all of them once.
 #[test]
 fn it_sees_changes_of_a_whole_table() {
     let mut world = crowd(100);
     let id = world.objects.add("one");
     world.place.set(id, Place::default());
     world.collider.set(id, Collider::default());
-    let check = |world: &mut World, y: i32, change: fn(&mut World, EntityId)| {
+    let check = |world: &mut World, y: i32, is_kept: bool, change: fn(&mut World, EntityId)| {
         make_index(world);
         assert!(has_index(world));
         change(world, id);
-        assert!(!has_index(world));
         let point = Vec2::new(Fx::ZERO, Fx::int(y));
         assert_eq!(world.near(point, fx!(1)), [id]);
+        assert_eq!(has_index(world), is_kept);
         make_index(world);
         assert_eq!(world.near(point, fx!(1)), [id]);
+        assert!(has_index(world));
     };
-    check(&mut world, 100, |world, id| {
+    check(&mut world, 100, true, |world, id| {
         world.place.iter_mut().filter(|(other, _)| *other == id).for_each(|(_, place)| {
             place.position = vec2!(0, 100);
         });
     });
-    check(&mut world, 120, |world, id| {
+    check(&mut world, 120, true, |world, id| {
         world.collider.iter_mut().filter(|(other, _)| *other == id).for_each(|(_, collider)| {
             collider.size = vec2!(1, 60);
         });
     });
-    check(&mut world, 220, |world, id| {
+    // Another table does not know the index before the next system begins.
+    check(&mut world, 220, false, |world, id| {
         world.place = world.place.clone();
         world.place[id].position = vec2!(0, 200);
     });
@@ -561,36 +566,76 @@ fn it_finds_what_is_inside_of_itself() {
     }
 }
 
+/// The memory is only there for games that ask, and from their first tick on.
 #[test]
-fn an_index_is_only_made_for_those_who_ask() {
-    let mut world = crowd(200);
-    world = world.clone();
-    world.indexed().begin_system("asker");
-    assert!(!has_index(&world), "nobody asked");
-    let ask = |world: &mut World, times: u32| {
-        world.indexed().begin_system("asker");
-        (0..times).for_each(|_| drop(world.near(Vec2::ZERO, Fx::ONE)));
-        world.__index.end_system("asker");
+fn an_index_is_only_kept_for_those_who_ask() {
+    let begin_tick = |world: &mut World| {
+        world.__index.begin_tick();
+        world.indexed().begin_system();
     };
-    ask(&mut world, 2);
-    ask(&mut world, 2);
-    assert!(!has_index(&world), "that is quicker without");
-    ask(&mut world, 100);
-    world.indexed().begin_system("another");
-    assert!(!has_index(&world), "this one did not ask in the last tick");
-    // It asks in every tenth tick.
-    (0..9).for_each(|_| ask(&mut world, 0));
-    world.indexed().begin_system("asker");
-    assert!(has_index(&world));
+    let has_room = |world: &World| world.__index.has_room();
+    let mut world = crowd(200);
+    begin_tick(&mut world);
+    assert!(has_room(&world), "somebody may ask");
+    (0..2000).for_each(|_| begin_tick(&mut world));
+    assert!(!has_room(&world), "nobody asked");
+    let mut copy = world.clone();
+    begin_tick(&mut copy);
+    assert!(!has_room(&copy), "a copy has the same rules");
+    for world in [&mut world, &mut copy] {
+        world.near(Vec2::ZERO, Fx::ONE);
+        world.indexed().begin_system();
+        assert!(has_room(world), "it is there from the next system on");
+    }
 
-    let mut few = crowd(20);
-    ask(&mut few, 1000);
-    ask(&mut few, 1000);
-    assert!(!has_index(&few), "all of them are looked at quickly");
+    assert!(!has_index(&crowd(20)), "all of them are looked at quickly");
+}
+
+/// New objects beyond the room of the index, which only grows between two systems.
+#[test]
+fn it_finds_what_was_added_after_the_index_was_made() {
+    let mut world = crowd(100);
+    for number in 0..5000 {
+        let id = world.objects.add("new");
+        world.place.set(id, Place::at(Vec2::new(Fx::int(number), Fx::ZERO)));
+        world.collider.set(id, Collider::default());
+        if number % 50 == 0 {
+            assert!(world.near(Vec2::new(Fx::int(number), Fx::ZERO), Fx::ONE).contains(&id));
+            assert_eq!(has_index(&world), number <= 4096, "{number}");
+        }
+    }
+    make_index(&mut world);
+    assert!(has_index(&world));
+    compare(&mut world, Vec2::ZERO, fx!(3));
 }
 
 #[test]
-fn a_world_can_be_shared_between_threads() {
-    fn check<T: Send + Sync>(_: &T) {}
-    check(&World::empty(0));
+fn threads_can_ask_at_the_same_time() {
+    extern crate std;
+
+    let mut world = crowd(2000);
+    for round in 0..20 {
+        // The first question of each round has to take over all of this.
+        for _ in 0..200 {
+            change_a_little(&mut world);
+        }
+        make_index(&mut world);
+        let places: Vec<Vec2> = (0..40).map(|_| some_place(&mut world)).collect();
+        let world = &world;
+        let ask = || {
+            for place in &places {
+                let expected = plain(&world.blocks(), *place, fx!(3));
+                assert_eq!(world.near(*place, fx!(3)), expected, "{round}");
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                // Where no thread can be started, as in WebAssembly, the questions are asked
+                // one after the other.
+                if std::thread::Builder::new().spawn_scoped(scope, ask).is_err() {
+                    ask();
+                }
+            }
+        });
+    }
 }

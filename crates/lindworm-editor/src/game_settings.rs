@@ -58,6 +58,6 @@ mod tests {
         workspace.follow_document();
         assert_eq!(default_of(workspace, "body", "gravity"), "20");
         assert!(workspace.save());
-        assert_eq!(workspace.folder.read(GAME_SETTINGS).unwrap(), "lindworm-game 1\n");
+        assert_eq!(workspace.folder.read(GAME_SETTINGS).unwrap(), "lindworm-game 1\n\nfar Rests\n");
     }
 }

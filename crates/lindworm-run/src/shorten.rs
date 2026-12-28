@@ -4,12 +4,14 @@
 use std::cell::Cell;
 use std::panic;
 use std::sync::Once;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use lindworm_sim::Sim;
-use lindworm_world::{Pad, PadBits, Pads, Project, RunFile, Ways};
+use lindworm_world::{Pad, PadBits, Pads, Project, Ways};
 
 use crate::failure::{Failure, Wrong, parts, step_and_check, way_of, way_part};
 use crate::history::{ROOM, bytes_of, has_room};
+use crate::run_file::RunFile;
 
 /// Ticks that are played to try shorter runs, so that long runs stay quick. A long run
 /// gets a few times its own length on top.
@@ -373,6 +375,10 @@ thread_local! {
     static QUIET: Cell<bool> = const { Cell::new(false) };
 }
 
+/// How many threads are quiet right now. Rules also run on the helpers that share the work,
+/// which are then quiet as well.
+static HUSHED: AtomicU32 = AtomicU32::new(0);
+
 /// Does work in which rules panic again and again, without a report of each panic. Other
 /// threads report theirs as before.
 fn quietly(work: impl FnOnce()) {
@@ -380,13 +386,16 @@ fn quietly(work: impl FnOnce()) {
     HOOK.call_once(|| {
         let before = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
-            if !QUIET.get() {
+            let is_hushed = HUSHED.load(Ordering::Relaxed) > 0 && lindworm_crew::is_helper();
+            if !QUIET.get() && !is_hushed {
                 before(info);
             }
         }));
     });
     QUIET.set(true);
+    HUSHED.fetch_add(1, Ordering::Relaxed);
     work();
+    HUSHED.fetch_sub(1, Ordering::Relaxed);
     QUIET.set(false);
 }
 

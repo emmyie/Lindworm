@@ -2,10 +2,13 @@
 //! names, but that do not exist, and the other way round.
 
 mod interface;
+mod languages;
+mod tables;
 
 pub use interface::beyond_the_screen;
+pub use tables::{forget_cell, is_checked_here};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lindworm_document::{Change, Damaged};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind};
@@ -26,13 +29,19 @@ use crate::stage::decimal;
 
 /// Fields whose range is a limit, because the engine cannot do more. All other ranges only
 /// are where a slider ends, and a higher camera or a larger text is fine.
-const LIMITED: [(&str, &str); 7] = [
+const LIMITED: [(&str, &str); 13] = [
     ("body", "weight"),
     ("body", "drag"),
     ("body", "bounce"),
     ("collider", "friction"),
     ("tiles", "friction"),
     ("hinge", "spring"),
+    ("hinge", "lowest"),
+    ("hinge", "highest"),
+    ("rail", "spring"),
+    ("rail", "direction"),
+    ("rope", "weight"),
+    ("rope", "drag"),
     ("text", "outline"),
 ];
 
@@ -57,6 +66,7 @@ pub struct Checked<'a> {
     pub scene: &'a Scene,
     pub sheets: &'a [Sheet],
     pub components: &'a [ComponentInfo],
+    pub tables: &'a [ComponentInfo],
     pub code: &'a CodeMentions,
     /// Files that cannot be read.
     pub damaged: &'a Damaged,
@@ -90,13 +100,18 @@ impl TextUse<'_> {
 
     /// The same text with other names for its pictures.
     pub fn renamed(&self, renamed: &[(String, String)]) -> Change {
-        let text = renamed.iter().fold(self.text.to_owned(), |text, (old, new)| {
-            // Behind the name can be the number of a frame.
-            text.replace(&format!("{{{old}}}"), &format!("{{{new}}}"))
-                .replace(&format!("{{{old} "), &format!("{{{new} "))
-        });
+        let text = with_new_pictures(self.text, renamed);
         crate::stage::set(self.object.id, self.component, self.field, text)
     }
+}
+
+/// A text with other names for the pictures between its letters.
+pub fn with_new_pictures(text: &str, renamed: &[(String, String)]) -> String {
+    renamed.iter().fold(text.to_owned(), |text, (old, new)| {
+        // Behind the name can be the number of a frame.
+        text.replace(&format!("{{{old}}}"), &format!("{{{new}}}"))
+            .replace(&format!("{{{old} "), &format!("{{{new} "))
+    })
 }
 
 /// A field that says which frames of a picture are shown.
@@ -134,7 +149,12 @@ pub fn uses_of_assets<'a>(
         kind_of(components, component, field).is_some_and(|kind| *kind == asset.field())
     };
     let is_unknown = |component: &str| components.iter().all(|info| info.name != component);
-    let named = fields(scene).map(|(object, component, field, name)| AssetUse {
+    // Only values of fields that could name such a file are read, as one can be as long as a
+    // whole map.
+    let fields = fields(scene).filter(move |(_, component, field, _)| {
+        is_meant(component, field) || is_unknown(component)
+    });
+    let named = fields.map(|(object, component, field, name)| AssetUse {
         object,
         component,
         field,
@@ -153,11 +173,11 @@ pub fn uses_of_assets<'a>(
             _ => vec![found],
         }
     });
+    // In a component that nobody knows, a name is a file if it looks like one.
     let named = named.filter(move |found| {
         !found.name.is_empty()
             && !is_built_in(found.name)
-            && (is_meant(found.component, found.field)
-                || asset.is(found.name) && is_unknown(found.component))
+            && (is_meant(found.component, found.field) || asset.is(found.name))
     });
     let texts = texts_with_pictures(scene, components).filter(move |_| asset == Asset::Picture);
     let marks = texts.flat_map(|TextUse { object, component, field, pictures, .. }| {
@@ -226,6 +246,27 @@ fn fields(scene: &Scene) -> impl Iterator<Item = (&SceneObject, &str, &str, &str
 fn scenes_of(all: &Scene) -> impl Iterator<Item = (&str, &Scene)> {
     let others = all.others.iter().map(|(name, scene)| (name.as_str(), scene));
     std::iter::once((MAIN, all)).chain(others)
+}
+
+/// The objects that are inside of themselves, given what every object is inside of.
+fn in_a_circle(parents: &HashMap<u32, Option<u32>>) -> HashSet<u32> {
+    let mut circle = HashSet::new();
+    // By the object that the walk which came upon it first began with.
+    let mut seen: HashMap<u32, u32> = HashMap::new();
+    for &start in parents.keys() {
+        let mut way = Vec::new();
+        let mut next = Some(start);
+        while let Some(id) = next.filter(|id| parents.contains_key(id) && !seen.contains_key(id)) {
+            seen.insert(id, start);
+            way.push(id);
+            next = parents[&id];
+        }
+        // It came back to its own way, which is a circle from there on.
+        if let Some(back) = next.filter(|id| seen.get(id) == Some(&start)) {
+            circle.extend(way.iter().skip_while(|id| **id != back));
+        }
+    }
+    circle
 }
 
 /// Every layer that a field of any scene names.
@@ -312,6 +353,8 @@ impl Checked<'_> {
         findings.extend(self.unknown_layers());
         findings.extend(self.values_out_of_range());
         findings.extend(self.wrong_names_in_code());
+        findings.extend(self.mistakes_in_tables());
+        findings.extend(self.mistakes_in_languages());
         findings.extend(self.interface_mistakes());
         findings.extend(self.sheets_that_do_not_fit());
         findings
@@ -409,12 +452,12 @@ impl Checked<'_> {
     fn wrong_parents(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (name, scene) in scenes_of(self.scene) {
-            let steps = scene.objects.len();
+            let parents = scene.objects.iter().map(|object| (object.id, object.parent));
+            let parents: HashMap<u32, Option<u32>> = parents.collect();
+            let circle = in_a_circle(&parents);
             let is_wrong = |object: &&SceneObject| {
-                let next = |id: &u32| scene.get(*id)?.parent;
-                let mut parents = std::iter::successors(object.parent, next).take(steps);
-                let is_lost = object.parent.is_some_and(|parent| scene.get(parent).is_none());
-                is_lost || parents.any(|parent| parent == object.id)
+                let is_lost = object.parent.is_some_and(|parent| !parents.contains_key(&parent));
+                is_lost || circle.contains(&object.id)
             };
             let wrong = scene.objects.iter().filter(is_wrong).map(|object| object.id);
             let wrong: Vec<u32> = wrong.collect();
@@ -928,8 +971,17 @@ mod tests {
             let (sheets, components) = (&scene.sheets, &[][..]);
             let (pictures, scene, code) = (&pictures, &scene, &code);
             let (sounds, fonts) = (&SoundFiles::default(), &FontFiles::default());
-            let checked =
-                Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
+            let checked = Checked {
+                pictures,
+                sounds,
+                fonts,
+                scene,
+                sheets,
+                components,
+                tables: &[],
+                code,
+                damaged,
+            };
             let found = checked.findings().into_iter();
             found.map(|found| (found.text, found.details.join(" "))).collect::<Vec<_>>()
         };
@@ -957,6 +1009,7 @@ mod tests {
             scene: &scene.unwrap(),
             sheets: &[],
             components: &[],
+            tables: &[],
             code: &CodeMentions::default(),
             damaged: &Damaged::default(),
         };
@@ -987,6 +1040,7 @@ mod tests {
             scene: &scene,
             sheets: &[],
             components: &known,
+            tables: &[],
             code: &code,
             damaged: &Damaged::default(),
         };
@@ -1009,6 +1063,7 @@ mod tests {
             scene: &scene.unwrap(),
             sheets: &[],
             components: &known,
+            tables: &[],
             code: &CodeMentions::default(),
             damaged: &Damaged::default(),
         };

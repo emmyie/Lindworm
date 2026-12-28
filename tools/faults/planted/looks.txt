@@ -36,9 +36,9 @@ Things are sorted by their middle, and not by where they stand
 test: -p lindworm-world --test looks whoever_stands_further_down_is_in_front
 @ crates/lindworm-world/src/drawing.rs
 <<<
-                rank.height = Some((Reverse(self.ground(id, drawing.foot)), id));
+                rank.height = Some((Reverse(self.ground(id, drawing.foot, height)), id));
 ---
-                rank.height = Some((Reverse(self.ground(id, Fx::ZERO)), id));
+                rank.height = Some((Reverse(self.ground(id, Fx::ZERO, height)), id));
 >>>
 
 === a-layer-goes-by-the-wrong-way-around
@@ -56,9 +56,9 @@ A layer that repeats drifts further and further, until its number is too large
 test: -p lindworm-world --test looks a_layer_drifts_and_begins_again
 @ crates/lindworm-world/src/drawing.rs
 <<<
-    let way = if repeat > Fx::ZERO { way % i64::from(repeat.raw()) } else { way };
+    let way = if repeat > Fx::ZERO { way % i128::from(repeat.raw()) } else { way };
 ---
-    let way = if repeat > Fx::MAX { way % i64::from(repeat.raw()) } else { way };
+    let way = if repeat > Fx::MAX { way % i128::from(repeat.raw()) } else { way };
 >>>
 
 === a-trail-goes-with-its-object
@@ -100,9 +100,9 @@ Moving tiles always take the tile next to them as their next frame
 test: -p lindworm-world --test looks moving_tiles_show_their_frames_in_turn
 @ crates/lindworm-world/src/sheet.rs
 <<<
-            let by = (passed % i64::from(frames.max(1))) as i32 * step;
+            let by = (passed % i128::from(frames.max(1))) * i128::from(step);
 ---
-            let by = (passed % i64::from(frames.max(1))) as i32 * step.min(1);
+            let by = (passed % i128::from(frames.max(1))) * i128::from(step.min(1));
 >>>
 
 === the-same-sound-twice-in-a-row
@@ -170,9 +170,9 @@ Snow in a backdrop is gone once the camera is far away
 test: -p lindworm-world --test looks particles_in_a_layer_are_seen_wherever_the_camera_is
 @ crates/lindworm-world/src/picture.rs
 <<<
-                Some(moved) => sight.and_then(|sight| moved.sight(sight)),
+                Some(moved) => sight.area.and_then(|sight| moved.sight(sight)),
 ---
-                Some(_) => sight,
+                Some(_) => sight.area,
 >>>
 
 === a-tree-on-a-cart-falls-apart
@@ -223,4 +223,68 @@ test: -p lindworm-player --lib paint::tests::copies_are_only_left_out_where_they
     let (heap, closest) = if is_both { (32.0, 1.0 / 125.0) } else { (1024.0, 1.0 / 500.0) };
 ---
     let (heap, closest) = (8.0, 1.0 / 500.0);
+>>>
+
+=== what-is-inside-of-a-moved-object-stays
+Only the moved object is drawn anew, and what is inside of it stays where it was
+test: -p lindworm-editor --lib stage::tests::only_what_moved_is_drawn_anew_where_that_gives_the_same_picture
+@ crates/lindworm-editor/src/stage.rs
+<<<
+        let mut again: BTreeSet<EntityId> = inside.chain(changed.iter().copied()).collect();
+---
+        let mut again: BTreeSet<EntityId> = changed.iter().copied().collect();
+        let _ = inside;
+>>>
+
+=== lines-stay-when-what-they-end-on-moves
+A line or rope stays where it was when what it ends on is moved
+test: -p lindworm-editor --lib stage::tests::only_what_moved_is_drawn_anew_where_that_gives_the_same_picture
+@ crates/lindworm-editor/src/stage.rs
+<<<
+        again.extend(world.line.iter().map(|(id, _)| id));
+        again.extend(world.rope.iter().map(|(id, _)| id));
+---
+>>>
+
+=== a-change-taken-back-stays-in-a-chart
+A map that is changed back looks to its chart as it did with the change
+test: -p lindworm-player --lib charts::tests::a_map_that_two_views_show_is_compared_once
+@ crates/lindworm-player/src/charts.rs
+<<<
+        if !is_same {
+            taken.clear();
+        } else if taken.len() == VIEWS_KEPT {
+---
+        if taken.len() == VIEWS_KEPT {
+>>>
+
+=== a-loaded-map-stays-held-twice
+A level that was loaded again is compared with its chart cell by cell in every frame
+test: -p lindworm-world --lib tiles::chunks::tests::equal_chunks_that_are_held_apart_are_shared
+@ crates/lindworm-world/src/tiles/chunks.rs
+<<<
+                        held_twice(key);
+---
+                        let _ = key;
+>>>
+
+=== a-camera-too-delayed-panics-every-tick
+A camera with a delay too large overflows every tick
+test: -p lindworm-world --test effects no_value_is_too_large
+@ crates/lindworm-world/src/camera.rs
+<<<
+            if is_new { Fx::ONE } else { STEP / (self.delay.max(Fx::ZERO).saturating_add(STEP)) };
+---
+            if is_new { Fx::ONE } else { STEP / (self.delay.max(Fx::ZERO) + STEP) };
+>>>
+
+=== a-loose-rope-at-the-furthest-places-panics
+A rope between the furthest places overflows when it is drawn
+test: -p lindworm-world --test effects a_loose_rope_at_the_furthest_places_is_held
+@ crates/lindworm-world/src/line.rs
+<<<
+        while apart.x.raw().unsigned_abs() > limit || apart.y.raw().unsigned_abs() > limit {
+            apart = Vec2::new(Fx::from_raw(apart.x.raw() / 2), Fx::from_raw(apart.y.raw() / 2));
+        }
+---
 >>>

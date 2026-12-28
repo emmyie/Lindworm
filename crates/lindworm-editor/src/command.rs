@@ -28,7 +28,8 @@ pub fn export(project: &Path, names: &[String]) -> Result<(), String> {
         eprintln!("{note}");
     }
     let mut exporter = Exporter::new(folder);
-    for name in names {
+    exporter.development = names.iter().any(|name| name == "--dev");
+    for name in names.iter().filter(|name| *name != "--dev") {
         exporter.start(platform(name)?)?;
     }
     let mut last = String::new();

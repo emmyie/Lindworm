@@ -1,6 +1,6 @@
 # Sound and music
 
-Put WAV or OGG files into the folder `sounds` of your project. **Add pictures, sounds or fonts** in the menu of the **+** above the files copies them there. You can also drag them from your file manager into the window.
+Put WAV or OGG files into the folder `sounds` of your project. **Add pictures, sounds, fonts or maps** in the menu of the **+** above the files copies them there. You can also drag them from your file manager into the window.
 
 WAV suits short sounds, because it is quick to read. OGG suits music, because the files are much smaller. The common kinds of WAV work: 8, 16, 24 and 32 bits, with one or two channels.
 
@@ -18,7 +18,7 @@ Drag a sound from the list into the scene. This makes an object with a [sound](o
 
 If a rule changes the values of a loop, such as **Volume** or **Pitch**, you hear it at once.
 
-Loops and music are never cut off, however many there are. Of the sounds that play once, the 64 newest are heard.
+Loops and music are never cut off, however many there are. Of the sounds that play once, the 64 newest are heard. A loop that comes from a place is only mixed while it can be heard: past its [reach](#sounds-that-come-from-a-place) it costs nothing, so a world full of humming machines is still cheap to listen to.
 
 ## From a rule
 
@@ -45,6 +45,8 @@ pub fn clang(world: &mut World) {
 | `world.sounds.music()` | The file of the music that is playing, or `None` |
 | `world.sounds.set_volume("music", fx!(0.5))` | Sets how loud a group is |
 | `world.sounds.volume("music")` | How loud a group is |
+| `world.sounds.set_effects("effects", effects)` | Makes a group [muffled, or gives it a hall or an echo](#muffled-hall-and-echo) |
+| `world.sounds.effects("effects")` | What was set for a group |
 
 In place of a name, each of them also takes a `Sound { … }` with the same fields as the component.
 
@@ -77,6 +79,38 @@ pub fn step(world: &mut World) {
 Music with several files plays one of them until other music starts.
 
 This chance has nothing to do with `world.random`, so it never changes what happens in the game.
+
+## Muffled, hall and echo
+
+A sound can be changed on its way to the ear:
+
+- **Dull** muffles it, as behind a wall or under water.
+- **Hall** lets it ring on, as in a large room. **Hall size** says how large.
+- **Echo** lets it come back, again and again, quieter each time. **Echo after** says after how many seconds.
+
+Each is from 0, which is off, to 1.
+
+Try it, for a cave: add an empty object, add the component [Acoustics](objects.md#acoustics) to it, set **Hall** to 0.6 and **Hall size** to 0.8, and put the object where the cave is. Drag the corners of its frame until it is as large as the cave. Start the game, and play a sound while the camera is inside of the frame.
+
+What counts is the middle of the [camera](objects.md#camera), as for [sounds from a place](#sounds-that-come-from-a-place). Without a **Group**, an area changes the group `effects`, so that the music stays as it is. Where areas lie over each other, the most of each effect counts.
+
+With a **Size** of 0 by 0, an area is everywhere. That muffles the music while a [pause menu](interface.md#3-let-it-pause-the-game) is open: add the component to the outermost object of the menu, set **Size** to 0, 0, **Dull** to 0.7 and **Group** to `music`. The effect ends when the menu is closed.
+
+From a rule, it is one call:
+
+```rust
+pub fn dive(world: &mut World) {
+    if world.keys.pressed("down") {
+        let under_water = Effects { dull: fx!(0.8), ..Effects::default() };
+        world.sounds.set_effects("all", under_water);
+    }
+    if world.keys.pressed("up") {
+        world.sounds.set_effects("all", Effects::default());
+    }
+}
+```
+
+It stays until it is set again. A change takes a moment, so that nothing clicks. These effects are only heard: they change nothing in the game, and a run is the same with them and without.
 
 ## Let the player set the volume
 

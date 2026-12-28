@@ -4,10 +4,11 @@
 
 use lindworm_app::CursorIcon;
 use lindworm_document::Change;
-use lindworm_draw::{Canvas, Color, Shape};
+use lindworm_draw::Color;
 use lindworm_ui::{Icon, Id, Key, Rect, Ui};
 use lindworm_world::{FieldValue, Form, Fx, Objects, Outline, Points, SceneObject, Vec2};
 
+use super::paint::Sketch;
 use super::pick::REACH;
 use super::scene::{is_click, snapped};
 use crate::actions::{Action, part};
@@ -27,9 +28,9 @@ pub const DRAWN: [(Action, Form, &str); 7] = [
     (Action::ToolHexagon, Form::Hexagon, "Hexagon"),
 ];
 /// A line drawn by hand is this close to its corners, in points.
-const HAND: f32 = 3.0;
+const HAND: f64 = 3.0;
 /// Between two corners closer than this, in points, there is no room for another handle.
-const LEAST_SIDE: f32 = 26.0;
+const LEAST_SIDE: f64 = 26.0;
 const CROSSED: &str = "The lines of a form cannot cross or touch each other.";
 
 #[derive(Default)]
@@ -283,10 +284,10 @@ fn finish_line(workspace: &mut Workspace, points: &[At], closes: bool) {
 }
 
 /// What was drawn so far, with the line to the mouse.
-pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<At>, point: f32) {
+pub fn draw(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, at: Option<At>) {
     let Drawing { corners, line, .. } = &workspace.view.drawing;
     for pair in corners.windows(2).chain(line.windows(2)) {
-        canvas.shapes.push(Shape::line(pair[0], pair[1], 1.5 * point, ui.accent));
+        sketch.line(pair[0], pair[1], 1.5, ui.accent);
     }
     let closes = at.is_some_and(|at| is_at_start(workspace, ui, at));
     if let (Some(last), Some(at)) = (corners.last(), at) {
@@ -295,26 +296,24 @@ pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<At>,
             (None, true) => corners[0],
             (None, false) => snapped(workspace, ui, at),
         };
-        canvas.shapes.push(Shape::line(*last, to, 1.5 * point, ui.accent.opacity(0.6)));
+        sketch.line(*last, to, 1.5, ui.accent.opacity(0.6));
     }
     for corner in corners {
-        draw_corner(canvas, ui, *corner, point);
+        draw_corner(sketch, ui, *corner);
     }
     if let Some(first) = corners.first().filter(|_| closes) {
-        let ring = Shape::circle(*first, 9.0 * point, Color::CLEAR);
-        canvas.shapes.push(ring.bordered(1.5 * point, ui.accent));
+        sketch.ring(*first, 9.0, Color::CLEAR, ui.accent);
     }
 }
 
 /// The handle of a corner.
-pub fn draw_corner(canvas: &mut Canvas, ui: &Ui, at: At, point: f32) {
-    let dot = Shape::circle(at, 4.5 * point, ui.theme.window);
-    canvas.shapes.push(dot.bordered(1.5 * point, ui.accent));
+pub fn draw_corner(sketch: &mut Sketch, ui: &Ui, at: At) {
+    sketch.ring(at, 4.5, ui.theme.window, ui.accent);
 }
 
 /// The smaller handle between two corners, which makes another one.
-pub fn draw_between(canvas: &mut Canvas, ui: &Ui, at: At, point: f32) {
-    canvas.shapes.push(Shape::circle(at, 2.5 * point, ui.accent.opacity(0.75)));
+pub fn draw_between(sketch: &mut Sketch, ui: &Ui, at: At) {
+    sketch.dot(at, 2.5, ui.accent.opacity(0.75));
 }
 
 /// The free form of an object whose corners can be moved: the component and its corners
@@ -341,7 +340,7 @@ pub fn choose(workspace: &mut Workspace, component: &str) {
 
 /// The places between corners that are far enough from each other, with the number of the
 /// corner before.
-pub fn between(corners: &[At], zoom: f32) -> Vec<(usize, At)> {
+pub fn between(corners: &[At], zoom: f64) -> Vec<(usize, At)> {
     let next = corners.iter().cycle().skip(1);
     let sides = corners.iter().zip(next).enumerate();
     let long = sides.filter(|(_, (a, b))| (a[0] - b[0]).hypot(a[1] - b[1]) * zoom >= LEAST_SIDE);
@@ -372,10 +371,10 @@ pub fn end_moving(workspace: &mut Workspace, is_let_go: bool) {
     }
 }
 
-pub fn draw_refused(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, point: f32) {
+pub fn draw_refused(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui) {
     let refused = &workspace.view.drawing.refused;
     for (from, to) in refused.iter().zip(refused.iter().cycle().skip(1)) {
-        canvas.shapes.push(Shape::line(*from, *to, 1.5 * point, ui.theme.bad));
+        sketch.line(*from, *to, 1.5, ui.theme.bad);
     }
 }
 
@@ -443,7 +442,8 @@ fn become_fixed(workspace: &Workspace, id: u32, component: &str, form: &str) -> 
     let size = workspace.stage.unscaled(id, bounds.half.map(|half| half * 2.0));
     changes.push(set(id, component, "size", vector(size)));
     if can_move(workspace, id, component) {
-        changes.extend(move_to_middle(workspace, id, component, bounds.center));
+        let goal = workspace.stage.place_for(id, component, bounds);
+        changes.extend(move_to_middle(workspace, id, component, goal));
     }
     changes
 }
@@ -474,7 +474,7 @@ fn has_size_of_points(workspace: &Workspace, id: u32, component: &str) -> bool {
     let Some((_, outline)) = points_outline(&object, component) else { return false };
     let written = object.part(component).and_then(|part| part.field("size"));
     let size = Vec2::from_text(written.unwrap_or("1 1"), &Objects::new());
-    let [size, around] = [size.unwrap_or(Vec2::ZERO), outline.size].map(lindworm_link::point);
+    let [size, around] = [size.unwrap_or(Vec2::ZERO), outline.size].map(lindworm_link::exact_point);
     // Both are written with three digits after the point.
     (0..2).all(|axis| (size[axis] - around[axis]).abs() < 0.01)
 }
@@ -494,8 +494,20 @@ fn without_points(workspace: &Workspace, id: u32, component: &str) -> Option<Cha
 fn can_move(workspace: &Workspace, id: u32, changed: &str) -> bool {
     let Some(object) = workspace.object(id) else { return false };
     let is_outer = workspace.document.scene().objects.iter().any(|other| other.parent == Some(id));
-    let seen =
-        ["sprite", "text", "camera", "tiles", "hinge", "particles", "line", "trail", "drawing"];
+    let seen = [
+        "sprite",
+        "text",
+        "camera",
+        "tiles",
+        "hinge",
+        "rail",
+        "rope",
+        "acoustics",
+        "particles",
+        "line",
+        "trail",
+        "drawing",
+    ];
     let is_seen = seen.iter().any(|name| object.part(name).is_some());
     // A free form can be moved back with its points. Other forms are around the object.
     let is_left = ["shape", "collider"].iter().any(|name| {
@@ -516,7 +528,8 @@ fn move_to_middle(workspace: &Workspace, id: u32, component: &str, middle: At) -
     let mut changes = workspace.stage.move_all(&workspace.document, &[(id, middle)], None);
     for name in ["shape", "collider"] {
         let Some((points, _)) = points_outline(object, name) else { continue };
-        let moved: Vec<At> = points.iter().map(|at| lindworm_link::point(at - shift)).collect();
+        let moved: Vec<At> =
+            points.iter().map(|at| lindworm_link::exact_point(at - shift)).collect();
         changes.push(set(id, name, "points", points_text(&moved)));
     }
     changes
@@ -590,7 +603,7 @@ mod tests {
         let mut bench = Bench::empty("by-hand", "By hand");
         let (workspace, ui) = (&mut bench.workspace, Ui::new(Theme::default()));
         start(workspace, None);
-        let angle = |step: u8| f32::from(step) / 30.0;
+        let angle = |step: u8| f64::from(step) / 30.0;
         let line: Vec<At> =
             (0..200).map(|step| [angle(step).cos() * 5.0, angle(step).sin() * 3.0]).collect();
         add_line(workspace, &ui, &line);
@@ -636,7 +649,7 @@ mod tests {
             start(workspace, None);
             workspace.view.drawing.is_line = starts;
             for x in 0..most + 9 {
-                add_corner(workspace, [x as f32, 0.0]);
+                add_corner(workspace, [x as f64, 0.0]);
             }
             assert_eq!(workspace.view.drawing.corners.len(), expected);
         }
@@ -707,6 +720,22 @@ mod tests {
     fn change(bench: &mut Bench, component: &str, form: &str) {
         change_form(&mut bench.workspace, component, form);
         bench.workspace.update_stage();
+    }
+
+    #[test]
+    fn a_collider_with_an_offset_stays_where_it_is_in_another_form() {
+        let mut bench = Bench::empty("offset-form", "Offset form");
+        // Not centered on its object, and beside it by the offset.
+        let fields = [("form", "Free"), ("points", "0 0, 4 0, 4 2"), ("offset", "0 -1")];
+        let workspace = &mut bench.workspace;
+        workspace.add_object("Ramp", None, [10.0, 5.0], vec![part("collider", &fields)]);
+        workspace.update_stage();
+        let id = workspace.selection[0];
+        let before = workspace.stage.bounds(id).center;
+        change(&mut bench, "collider", "Box");
+        let after = bench.workspace.stage.bounds(id).center;
+        let is_close = (0..2).all(|axis| (before[axis] - after[axis]).abs() < 0.001);
+        assert!(is_close, "{before:?} {after:?}");
     }
 
     #[test]

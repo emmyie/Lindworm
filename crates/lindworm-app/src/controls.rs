@@ -74,11 +74,19 @@ pub struct Controls {
     pub rumble: Vec<(u32, [f32; 2])>,
     /// Set it to close the window after this frame.
     pub quit: bool,
+    /// How wide and high a picture can be that the graphics card holds, or 0 if nobody
+    /// knows yet. Letters of a game may take up that much.
+    pub largest_picture: u32,
 }
 
 impl Controls {
     /// Keys are named by their place on a US keyboard, so WASD stays in the
     /// same spot on every layout.
+    /// Whether any key or button of the mouse is down.
+    pub(crate) fn is_holding(&self) -> bool {
+        !self.keys.is_empty() || !self.buttons.is_empty()
+    }
+
     pub fn key(&self, key: KeyCode) -> bool {
         self.keys.contains(&key)
     }
@@ -225,6 +233,11 @@ impl Controls {
     /// Whether the program wants the mouse, and the window is in front.
     pub(crate) fn may_take_mouse(&self) -> bool {
         self.takes_mouse && !self.is_away
+    }
+
+    /// Whether another window is in front of this one.
+    pub(crate) fn is_away(&self) -> bool {
+        self.is_away
     }
 
     /// The cap that counts now, or 0.

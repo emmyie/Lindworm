@@ -1,0 +1,10 @@
+[package]
+name = "lindworm-crew"
+description = "Shares work between the cores of the computer, for the Lindworm engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# No dependencies, on purpose: the rules are built on it. See docs/DETERMINISM.md.

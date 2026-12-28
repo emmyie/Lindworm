@@ -3,7 +3,7 @@
 //!
 //! Scenes are a part of the document. Their files follow when everything is saved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document, scene_file};
 use lindworm_link::{Moment, ObjectInfo};
@@ -12,10 +12,14 @@ use lindworm_world::{Chosen, MAIN, Scene, SceneObject};
 use crate::actions::part;
 use crate::filing::checked_name;
 use crate::names::title;
+use crate::outline::At;
 use crate::project::files::{is_inside, join, name};
 use crate::project::{FileEntry, SCENES};
 use crate::stage::vector;
 use crate::workspace::{Screen, Workspace};
+
+/// The side of the regions of a level that was just made one that is loaded in them.
+pub const USUAL_REGION: i32 = 128;
 
 /// The name of the scene in this file of the project.
 pub fn scene_name(path: &str) -> Option<&str> {
@@ -68,7 +72,7 @@ impl Workspace {
 
     /// Puts a copy of a scene into the open one, and selects it. `position` is
     /// relative to the parent.
-    pub fn place_copy(&mut self, scene: &str, parent: Option<u32>, position: [f32; 2]) {
+    pub fn place_copy(&mut self, scene: &str, parent: Option<u32>, position: At) {
         if let Err(problem) = self.document.can_place(scene) {
             return self.complain(problem);
         }
@@ -99,6 +103,7 @@ impl Workspace {
         }
         let name = self.scene_name_for(&object.name)?;
         let inside = self.document.with_contents(&[object.id]);
+        let inside: HashSet<u32> = inside.into_iter().collect();
         let objects = &self.document.scene().objects;
         let mut moved: Vec<SceneObject> =
             objects.iter().filter(|other| inside.contains(&other.id)).cloned().collect();
@@ -120,7 +125,7 @@ impl Workspace {
         let scene = Scene { objects: moved, ..Scene::default() };
         let changes = vec![
             Change::AddScene { name: name.clone(), scene: Box::new(scene) },
-            Change::Remove(inside),
+            Change::Remove(inside.into_iter().collect()),
             Change::Insert(vec![(place, copy)]),
         ];
         self.change_scenes(&format!("Make the scene {name}"), changes);
@@ -233,10 +238,13 @@ impl Workspace {
     /// Everything a run starts from. `chosen` is what the player chose before it, as in
     /// [`Chosen::lines`].
     pub fn scene_to_play(&self, chosen: &[String]) -> String {
-        let level = self.played_level.clone().filter(|level| self.document.get(level).is_some());
-        let all = self.document.all().clone();
-        let chosen = Chosen::from_lines(chosen, &all.game);
-        Scene { level, chosen, ..all }.write()
+        let level = self.played_level.as_deref().filter(|level| self.document.get(level).is_some());
+        let all = self.document.all();
+        let mut chosen = Chosen::from_lines(chosen, &all.game);
+        if !self.view.language.is_empty() {
+            chosen.settings.language.clone_from(&self.view.language);
+        }
+        all.write_as(level, &chosen)
     }
 
     /// Which scene the button that plays a single one is about.
@@ -347,7 +355,7 @@ pub struct Origins<'a> {
 impl<'a> Origins<'a> {
     pub fn new(document: &'a Document, moment: &'a Moment) -> Origins<'a> {
         let mut running = HashMap::new();
-        for object in &moment.objects {
+        for object in moment.objects.iter() {
             running.entry(object.id).or_insert(object);
         }
         let mut scenes = HashMap::new();
@@ -422,6 +430,7 @@ fn place_for(files: &[FileEntry], new: &FileEntry) -> usize {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
 
     use super::*;
     use crate::project::{Builder, Folder};
@@ -561,6 +570,7 @@ object 00000002 Glow
             part_of,
             name: name.to_owned(),
             parent: part_of,
+            far_away: false,
         };
         let objects = vec![
             object(1, Some(1), None, "Camera"),
@@ -573,12 +583,13 @@ object 00000002 Glow
             object(7, None, None, "Portal"),
             object(8, Some(2), Some(7), "Glow"),
         ];
+        let objects = Arc::new(objects);
         let moment = Moment { level: Some(2), objects, ..Moment::default() };
         let scene = |object| workspace.written(&moment, object).map_or("", |(scene, _)| scene);
         // A list of them finds the same as one at a time.
         let as_one = |workspace: &Workspace| {
             let origins = Origins::new(&workspace.document, &moment);
-            for object in &moment.objects {
+            for object in moment.objects.iter() {
                 assert_eq!(origins.written(object), workspace.written(&moment, object));
                 assert_eq!(origins.origin(object), workspace.origin(&moment, object));
             }

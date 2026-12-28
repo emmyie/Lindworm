@@ -46,8 +46,14 @@ fn keys_of(binding: &Binding) -> &[Key] {
     }
 }
 
+/// Whether one of these is done with this key.
 fn has(bindings: &[Binding], key: Key) -> bool {
-    bindings.iter().any(|binding| keys_of(binding).contains(&key))
+    bindings.iter().any(|binding| keys_of(binding).iter().any(|known| known.covers(key)))
+}
+
+/// Whether this key is among those that are no longer for what the game came with.
+fn is_among(taken: &[Key], key: Key) -> bool {
+    taken.iter().any(|known| known.covers(key))
 }
 
 /// The player is asked for another key.
@@ -129,7 +135,10 @@ impl KeyReader {
 
     /// Notices what is down. Call it once per frame, before anything else.
     pub fn read(&mut self, controls: &Controls) {
-        let keys = || Key::ALL.iter().copied().filter(|key| !key.is_on_controller());
+        // Of Shift, Control and Alt, only the sides are read. Each of the three is down
+        // when one of its sides is.
+        let is_read = |key: &Key| !key.is_on_controller() && key.sides().is_empty();
+        let keys = || Key::ALL.iter().copied().filter(is_read);
         let keyboard = Seen {
             held: keys().filter(|key| is_held(controls, *key)).collect(),
             tapped: keys().filter(|key| went_down(controls, *key)).collect(),
@@ -173,7 +182,7 @@ impl KeyReader {
     fn newly_used(&self) -> Vec<Used> {
         let actions = &self.now.0;
         let on_keyboard = |key: &Key| {
-            let is_second = !self.taken.contains(key);
+            let is_second = !is_among(&self.taken, *key);
             if is_second && actions.iter().any(|action| has(&action.second, *key)) {
                 return Used { device: Device::SecondKeys, is_joining: true };
             }
@@ -309,16 +318,25 @@ impl KeyReader {
         action: &'a Action,
         devices: &'a [Device],
     ) -> impl Iterator<Item = (Grip<'a>, Binding)> {
-        devices.iter().flat_map(|device| {
+        // With somebody at the second keys, a side of Shift, Ctrl or Alt that is bound for one
+        // of the two is not a part of what the other one has for both sides.
+        let is_shared = self.seats.player_with(Device::SecondKeys).is_some();
+        devices.iter().flat_map(move |device| {
             let (controller, bindings, taken) = match device {
                 Device::Keyboard => (None, &action.bindings, &[][..]),
                 Device::SecondKeys => (None, &action.second, &self.taken[..]),
                 Device::Controller(id) => (Some(*id), &action.bindings, &[][..]),
             };
+            let theirs: Option<KeysOf> = match device {
+                Device::Keyboard if is_shared => Some(|action| &action.second),
+                Device::SecondKeys if is_shared => Some(|action| &action.bindings),
+                _ => None,
+            };
+            let others = theirs.map(|list| (&self.now, list));
             let hands = self.hands.iter().filter(move |hands| hands.controller == controller);
             let fits = move |binding: &&Binding| binding.is_on_controller() == controller.is_some();
             hands.flat_map(move |hands| {
-                let grip = Grip { hands, taken };
+                let grip = Grip { hands, taken, others };
                 bindings.iter().filter(fits).map(move |binding| (grip, *binding))
             })
         })
@@ -454,10 +472,26 @@ impl KeyReader {
 
     fn keys_in(&self, text: &str, device: Device) -> Vec<KeyInfo> {
         let key = |piece| match piece {
-            Piece::Action(name) => Some(self.key_for(self.now.get(name)?, device)),
+            Piece::Action(written) => self.key_written(written, device),
             _ => None,
         };
         pieces(text).into_iter().filter_map(key).collect()
+    }
+
+    /// The key for what stands between braces: an action, maybe with the number of a player.
+    fn key_written(&self, written: &str, device: Device) -> Option<KeyInfo> {
+        let (name, device) = match written.split_once(' ') {
+            Some((name, player)) => (name, self.device_of_player(player.parse().ok()?)),
+            None => (written, device),
+        };
+        let key = self.key_for(self.now.get(name)?, device);
+        Some(KeyInfo { action: written.to_owned(), ..key })
+    }
+
+    /// What a player has. As long as nobody is player 2, their keys are the second ones.
+    fn device_of_player(&self, player: i32) -> Device {
+        let otherwise = if player == 2 { Device::SecondKeys } else { self.last };
+        self.seats.device_of(player).unwrap_or(otherwise)
     }
 
     fn key_for(&self, action: &Action, device: Device) -> KeyInfo {
@@ -476,7 +510,7 @@ impl KeyReader {
         let is_controller = matches!(device, Device::Controller(_));
         let is_taken = |binding: &&Binding| {
             let keys = keys_of(binding);
-            !keys.is_empty() && keys.iter().all(|key| self.taken.contains(key))
+            !keys.is_empty() && keys.iter().all(|key| is_among(&self.taken, *key))
         };
         let second = action.second.iter().filter(|binding| !is_taken(binding));
         let mut on_device: Vec<Binding> = action.bindings.iter().chain(second).copied().collect();
@@ -495,11 +529,27 @@ impl KeyReader {
 struct Grip<'a> {
     hands: &'a Hands,
     taken: &'a [Key],
+    /// What the other one at the keyboard has: the actions, and which of their keys.
+    others: Option<(&'a Actions, KeysOf)>,
 }
+
+/// The first or the second keys of an action.
+type KeysOf = fn(&Action) -> &[Binding];
 
 impl Grip<'_> {
     fn is_down(&self, key: Key) -> bool {
-        self.hands.is_down(key) && !self.taken.contains(&key)
+        match key.sides() {
+            [] => self.hands.is_down(key) && !is_among(self.taken, key),
+            sides => sides.iter().any(|side| !self.is_others(*side) && self.is_down(*side)),
+        }
+    }
+
+    /// Whether the other one has this side of Shift, Ctrl or Alt as a key of its own.
+    fn is_others(&self, side: Key) -> bool {
+        self.others.is_some_and(|(actions, list)| {
+            let mut bound = actions.0.iter().flat_map(|action| list(action).iter());
+            bound.any(|binding| keys_of(binding).contains(&side))
+        })
     }
 }
 
@@ -607,6 +657,12 @@ fn place_of(key: Key) -> On {
         Key::Shift => Keyboard(&[Code::ShiftLeft, Code::ShiftRight]),
         Key::Control => Keyboard(&[Code::ControlLeft, Code::ControlRight]),
         Key::Alt => Keyboard(&[Code::AltLeft, Code::AltRight]),
+        Key::LeftShift => Keyboard(&[Code::ShiftLeft]),
+        Key::RightShift => Keyboard(&[Code::ShiftRight]),
+        Key::LeftControl => Keyboard(&[Code::ControlLeft]),
+        Key::RightControl => Keyboard(&[Code::ControlRight]),
+        Key::LeftAlt => Keyboard(&[Code::AltLeft]),
+        Key::RightAlt => Keyboard(&[Code::AltRight]),
         Key::Tab => Keyboard(&[Code::Tab]),
         Key::Escape => Keyboard(&[Code::Escape]),
         Key::Backspace => Keyboard(&[Code::Backspace]),
@@ -950,6 +1006,94 @@ button shoot
         let two = use_all(&mut reader, &[Key::A, Key::Right], [None; 2]);
         assert_eq!(two[1], on_keys(&[Button::A, Button::Right], [-127, 0]));
         assert_eq!(two[2], doing(false, [127, 0]).of_player());
+    }
+
+    #[test]
+    fn two_people_have_a_shift_each() {
+        let actions = "lindworm-actions 1
+
+button dash
+  LeftShift
+  second RightShift
+
+button duck
+  Control
+";
+        let mut reader = KeyReader::new(&Actions::parse(actions).unwrap());
+        reader.follow(&SettingsInfo { places: 2, ..SettingsInfo::default() });
+        let does = |held: &[Button], actions: &[u32]| {
+            let pad = Pad::new(held.iter().copied(), [5, 6]);
+            pad.with_actions(actions.iter().copied(), Ways::default()).of_player()
+        };
+        use_all(&mut reader, &[Key::LeftShift], [None; 2]);
+        let one = use_all(&mut reader, &[Key::RightShift], [None; 2]);
+        // Rules that ask for the button hear of either side.
+        assert_eq!(one[1], does(&[Button::Shift], &[]), "not what player 1 dashes with");
+        assert_eq!(
+            one[2],
+            Pad::default().with_actions([0].into_iter(), Ways::default()).of_player()
+        );
+        // What says Control takes both.
+        for side in [Key::LeftControl, Key::RightControl] {
+            let ducks = use_all(&mut reader, &[side], [None; 2]);
+            assert_eq!(ducks[1], does(&[Button::Control], &[1]), "{side:?}");
+        }
+        use_all(&mut reader, NONE, [None; 2]);
+        reader.grant(&WishInfo::NewKey("duck".to_owned()));
+        for keys in [&[Key::RightAlt], NONE] {
+            use_all(&mut reader, keys, [None; 2]);
+        }
+        let chosen = &reader.now.get("duck").unwrap().bindings;
+        assert_eq!(chosen, &[Binding::Key(Key::RightAlt)], "the side that was pressed");
+    }
+
+    #[test]
+    fn a_shift_that_is_player_2s_is_not_player_1s_as_well() {
+        let actions = "lindworm-actions 1
+
+button dash
+  Shift
+  second RightShift
+";
+        let mut reader = KeyReader::new(&Actions::parse(actions).unwrap());
+        reader.follow(&SettingsInfo { places: 2, ..SettingsInfo::default() });
+        let one = |dashes: &[u32]| {
+            let pad = Pad::new([Button::Shift].into_iter(), [5, 6]);
+            pad.with_actions(dashes.iter().copied(), Ways::default()).of_player()
+        };
+        let two = |dashes: &[u32]| {
+            Pad::default().with_actions(dashes.iter().copied(), Ways::default()).of_player()
+        };
+        use_all(&mut reader, &[Key::LeftShift], [None; 2]);
+        use_all(&mut reader, &[Key::RightShift], [None; 2]);
+        let right = use_all(&mut reader, &[Key::RightShift], [None; 2]);
+        assert_eq!(right[1..], [one(&[]), two(&[0])]);
+        let left = use_all(&mut reader, &[Key::LeftShift], [None; 2]);
+        assert_eq!(left[1..], [one(&[0]), two(&[])]);
+    }
+
+    #[test]
+    fn a_text_can_name_the_keys_of_a_player() {
+        let actions = "lindworm-actions 1
+
+button use
+  E
+  second Slash
+  PadA
+";
+        let mut reader = KeyReader::new(&Actions::parse(actions).unwrap());
+        reader.follow(&SettingsInfo { places: 2, ..SettingsInfo::default() });
+        let said = |reader: &KeyReader| {
+            let keys = reader.keys_in("{use} {use 1} {use 2}", reader.last);
+            keys.into_iter().map(|key| (key.action, key.name)).collect::<Vec<_>>()
+        };
+        let key = |written: &str, name: &str| (written.to_owned(), name.to_owned());
+        use_all(&mut reader, &[Key::E], [None; 2]);
+        // Nobody is player 2 yet.
+        assert_eq!(said(&reader), [key("use", "E"), key("use 1", "E"), key("use 2", "Slash")]);
+        // Now player 2 has a controller.
+        use_all(&mut reader, NONE, [Some(&[Key::PadA]), None]);
+        assert_eq!(said(&reader)[1..], [key("use 1", "E"), key("use 2", "PadA")]);
     }
 
     #[test]

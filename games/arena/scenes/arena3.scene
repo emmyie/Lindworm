@@ -55,9 +55,7 @@ object 00000004 Portal
 
 object 00000005 Waves
   waves
-    first 14
-    more 7
-    haste 1
+    list veterans, horde, flood
 
 object 00000006 Guide
   guide

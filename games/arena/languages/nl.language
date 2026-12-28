@@ -1,0 +1,205 @@
+lindworm-language 1
+
+text 1280 x 720
+  as 1280 x 720
+
+text 1600 x 900
+  as 1600 x 900
+
+text 1920 x 1080
+  as 1920 x 1080
+
+text 2560 x 1440
+  as 2560 x 1440
+
+text ARENA
+  as ARENA
+
+text Aim
+  as Richten
+
+text Aim with the mouse or {aim}
+  as Richt met de muis of {aim}
+
+text Automatic
+  as Automatisch
+
+text Back
+  as Terug
+
+text Best time {#ffe08a}{time}{#}
+  as Beste tijd {#ffe08a}{time}{#}
+
+text Best time {#ffe08a}{time}{#}    Most kills {#ffe08a}{kills}{#}
+  as Beste tijd {#ffe08a}{time}{#}    Meeste verslagen {#ffe08a}{kills}{#}
+
+text Brightness
+  as Helderheid
+
+text Camera shake
+  as Camerabeving
+
+text Controller rumble
+  as Trillingen
+
+text Effects
+  as Effecten
+
+text FPS cap
+  as Max. FPS
+
+text First keys again
+  as Begintoetsen terugzetten
+
+text Full screen
+  as Volledig scherm
+
+text Glow
+  as Gloed
+
+text Go on
+  as Verder
+
+text Hello! These words appear letter by letter, and go on in the next line.
+  as Hallo! Deze woorden verschijnen letter voor letter, en gaan verder op de volgende regel.
+
+text Hi, I am {#5ad1ff}Bit{#}! {#ff5d5d}Chasers{#} come through the gates, and every touch costs you a {heart.png}. Walk with {move} and hit them with {shoot}.
+  as Hoi, ik ben {#5ad1ff}Bit{#}! Er komen {#ff5d5d}jagers{#} door de poorten, en elke aanraking kost je een {heart.png}. Loop met {move} en raak ze met {shoot}.
+
+text Interface size
+  as Menugrootte
+
+text Keys
+  as Toetsen
+
+text Language
+  as Taal
+
+text Last wave
+  as Laatste golf
+
+text Left and right change it. {menu_back} goes back.
+  as Links en rechts passen het aan. Met {menu_back} ga je terug.
+
+text More of them this time. Let them run around a {#ffe08a}pillar{#}, and shoot when they come out.
+  as Deze keer zijn het er meer. Laat ze om een {#ffe08a}pilaar{#} heen lopen, en schiet als ze tevoorschijn komen.
+
+text Most kills so far!
+  as Nog nooit zo veel verslagen!
+
+text Most kills {#ffe08a}{kills}{#}
+  as Meeste verslagen {#ffe08a}{kills}{#}
+
+text Mouse speed
+  as Muissnelheid
+
+text Music
+  as Muziek
+
+text New best time!
+  as Nieuwe beste tijd!
+
+text Nicely done! Take the {#9be88f}portal{#}, there is only one arena left.
+  as Goed gedaan! Neem het {#9be88f}portaal{#}, er is nog maar één arena over.
+
+text None
+  as Geen
+
+text Off
+  as Uit
+
+text On
+  as Aan
+
+text Particles
+  as Deeltjes
+
+text Pause
+  as Pauze
+
+text Paused
+  as Gepauzeerd
+
+text Picture
+  as Beeld
+
+text Play
+  as Spelen
+
+text Player 2: press a button on a controller or a key
+  as Speler 2: druk op een knop van een controller of op een toets
+
+text Press {menu_press} to play again
+  as Druk op {menu_press} om opnieuw te spelen
+
+text Quit
+  as Stoppen
+
+text Resolution
+  as Resolutie
+
+text Settings
+  as Instellingen
+
+text Shoot
+  as Schieten
+
+text Smooth edges
+  as Gladde randen
+
+text Sound
+  as Geluid
+
+text Start over
+  as Opnieuw beginnen
+
+text Stick speed
+  as Sticksnelheid
+
+text That was the last one! The {#9be88f}portal{#} is open. Go ahead, I am right behind you.
+  as Dat was de laatste! Het {#9be88f}portaal{#} is open. Ga maar, ik zit vlak achter je.
+
+text The columns {#ffe08a}turn{#} here. If you are {#ffe08a}lucky{#}, a hit does three times the damage and throws all others back.
+  as De zuilen {#ffe08a}draaien{#} hier. Met een beetje {#ffe08a}geluk{#} doet een treffer drie keer zoveel schade en vliegen alle anderen achteruit.
+
+text Two players
+  as Twee spelers
+
+text VSync
+  as VSync
+
+text Volume
+  as Volume
+
+text Walk
+  as Lopen
+
+text Walk with {move} and shoot with {shoot}
+  as Loop met {move} en schiet met {shoot}
+
+text Wave 0/3
+  as Golf 0/3
+
+text Wave 1
+  as Golf 1
+
+text Wave {number}
+  as Golf {number}
+
+text Wave {number}/{count}
+  as Golf {number}/{count}
+
+text We did it! Up there is the {#9be88f}portal{#}. Let us go home.
+  as Het is ons gelukt! Daarboven is het {#9be88f}portaal{#}. Laten we naar huis gaan.
+
+text Window
+  as Venster
+
+text Window mode
+  as Weergave
+
+text You died
+  as Je bent dood
+
+text You win
+  as Je wint

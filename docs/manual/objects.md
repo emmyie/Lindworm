@@ -36,7 +36,57 @@ The [arena](../../games/arena) is put together like this.
 - `x` points right and `y` points up.
 - Angles are in degrees, counterclockwise. 0 points right.
 - Speeds are in units per second.
-- Positions reach about 32,000 units in every direction. Bodies stop at 16,000.
+- Positions reach about two billion units in every direction. Bodies stop at one billion, which the log of the game tells you, and a map has room for tiles up to 500 million cells from its object.
+
+## Far from the players
+
+In a large world, most things are nowhere near anybody. So that they cost no time, they **rest** there: they stand still until a player comes near.
+
+**Near** is everything that a camera shows, and two screens beyond its edges. What is farther away is still in the world, and is drawn if it comes into view, but
+
+- your rules do not see it: `for id in world.zombie.ids()` goes through the zombies that are awake,
+- time stands still for it: tweens, animations, particles and [Lifetime](#lifetime) stop,
+- physics leaves it alone. A body keeps its speed, and goes on when somebody comes. It is still a wall for others, and moves when something hits it, until it lies still again.
+
+A new game starts like this. A game that was made with an older version of Lindworm goes on as before, and nothing in it rests until you choose it on the page **Project** of the [settings](editor.md#settings).
+
+**Some things rest and others must not.** Give an object the component [**Far**](#far) to say what it does, whatever the settings of the game say. A train that drives across the whole map gets **Does** `Runs`. A field of carrots that grows far away gets **Counts time**: it rests, and when you come back, its rules hear how long you were gone. [Rules and things that rest](code.md#rules-and-things-that-rest) shows how.
+
+**A rule that has to count all of them** asks for all of them, or it would think that all are gone as soon as none is awake.
+
+**Good to know:**
+
+- Only what can be seen or touched rests: something with a shape, sprite, text, line, drawing, trail, particles, collider or body. An object with none of those, such as one that spawns waves, is always awake. Maps, cameras and what is on the screen, such as menus, never rest.
+- Objects inside of one that can rest are awake together with it, and if any of them is near, all are.
+- A thing wakes and rests within an eighth of a second, not in the very tick in which a camera comes near. That is screens away from where anybody looks.
+- `world.is_resting(id)` tells whether an object rests.
+
+## Large levels in regions
+
+A level can be so large that it should not be in memory all at once. Then it is loaded **in regions**: squares of it, only those near the players.
+
+**Turn it on:** right-click the level's file and choose **Load in regions**. In the editor the level stays in one piece, and you work on it as before. Its file keeps what is always there, and a folder beside it, such as `scenes/island.regions`, gets one file for each square. An AI can do the same with the change `regions` of `edit_scene`.
+
+**When not to:** a level of a few screens is quicker as a whole, and resting is enough for it.
+
+A level can also go on without end, with land that [your game makes](endless.md) as the players get near.
+
+**Always there** are maps (but not their tiles), cameras, menus, backdrops, objects without a place, and objects with **Always loaded** of the component [Far](#far), each with everything inside of it.
+
+**What happens to the rest:**
+
+- The tiles of a region are in their maps only while it is near. A map of such a level stays where it is.
+- Objects come when their region does, and then they stay, and [rest](#far-from-the-players). With the setting **Objects of far regions** on `Leave with it`, they are put away to save memory, and come back as they were.
+- What players and rules changed is kept, also of what was put away.
+
+**Good to know:**
+
+- A region comes half a second after it is needed, which is long before anybody sees it. It leaves only once it is well away, so nothing comes and goes at an edge.
+- Objects that refer to each other, such as a door and its switch, should both be **Always loaded**, or be in the same square. Otherwise the reference is empty, and the log says so.
+- An object that was put away keeps its ID, so a reference to it stays. It has no components meanwhile: ask `world.objects.is_away(id)` before you use one.
+- `world.is_loaded(place)` tells whether what is at a place is there yet.
+- A square is 128 units wide. A line `regions 64` in the scene file, or the change `regions` with a `side`, gives another size.
+- An exported game has all regions packed in one file beside the program, which has to stay there, or in its page on the web.
 
 ## Built-in components
 
@@ -116,20 +166,23 @@ A map: a grid that you paint with small pictures, for floors, walls and whole le
 | Field | Starts at | Meaning |
 |---|---|---|
 | Picture | nothing | A PNG file in the folder `pictures`. Each of its frames is a tile. |
-| Size | 1, 1 | Width and height of one tile |
+| Size | 1, 1 | Width and height of one cell |
 | Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
 | Order | 0 | Like that of a shape. A floor needs a lower number than what stands on it. |
 | Friction | 0.5 | How well solid tiles grip what touches them. At 0, everything slides off. |
 | Layers | nothing | What its solid tiles are, such as `wall`. [Who meets whom](physics.md#who-meets-whom) explains it. |
 | Meets | nothing | The layers that its solid tiles touch. With nothing, they touch everything. |
+| By row | off | Lets every row of tiles stand on the ground by itself, so that somebody walks behind one wall and in front of the next. This needs **By height** in the [Drawing](#drawing) of the map. |
 | Cells | | Which tile is where. You paint this. |
 
-- The lower left corner of the first cell is at the place of the object.
+- The lower left corner of the first cell is at the place of the object. In an isometric map it is the left corner.
+- The cells are squares, [diamonds or hexagons](editor.md#isometric-maps-and-hexagons). That belongs to the picture.
 - A map is never mirrored: with a **Scale** below zero, its own or that of an object around it, it is as large as with the same number above zero.
 - Which tiles are solid belongs to the picture, so that it is the same in all maps. A map needs no **Collider**. With one that has **Solid** off, nothing stops at its tiles.
 - Tiles can [move](editor.md#moving-tiles), such as water.
 - One object is one layer. For something that hangs over the player, add a second map with a higher **Order**.
 - [Rules can read and change maps](code.md#maps) while the game runs.
+- Far out, where a cell is only a few pixels on the screen, the game and the editor draw a small picture of each part of a map in place of its tiles, in which every pixel is the mean color of the tiles of a cell or of some cells next to each other. A map of millions of cells stays as fast as a small one. Tiles fade into it over a range of zoom, so that nothing jumps. You can say which tiles [stay visible there, and give them their own colors](editor.md#tiles-far-out).
 
 ### Text
 
@@ -141,6 +194,7 @@ Writes text, in one or more lines.
 | Font | Small capitals | One of the fonts that every game has, or a [file of your own](editor.md#fonts). A text that you add in the editor starts with **Pixel**. |
 | Size | 1 | The height of a capital letter, from 0 to 4 |
 | Width | 0 | Lines that would be longer go on in the next one. With 0, they are as long as their words. |
+| Shrinks | Off | For words that have to fit in every [language](translations.md): a line that is wider than **Width** makes the whole text smaller, instead of going on in the next one |
 | Color | ffffff | |
 | Align | Center | Which part of the text is at the place of the object: its left end, its center or its right end. The rest moves when the text gets longer. |
 | Vertical | Middle | The same from top to bottom, for when it gets more lines |
@@ -161,7 +215,7 @@ Writes text, in one or more lines.
 | Pixel | Pixel art. It has small letters too. |
 | Smooth | Everything that is not pixel art. It stays smooth in every size. |
 
-They have the letters of all languages that use the Latin alphabet, Greek and Cyrillic, and many signs, such as `€ → ♥ ★ ✓`. If a font does not have a letter, another one steps in. Languages that are written from right to left do not work yet.
+They have the letters of all languages that use the Latin alphabet, Greek and Cyrillic, and many signs, such as `€ → ♥ ★ ✓`. If a font does not have a letter, another one steps in: first those of the engine, and then the files in the folder `fonts` in the order of their names. For Chinese or Japanese, put a font there that has the letters. Languages that are written from right to left do not work yet.
 
 **Marks** in braces change a part of a text, or put something else into it:
 
@@ -169,7 +223,7 @@ They have the letters of all languages that use the Latin alphabet, Greek and Cy
 |---|---|
 | `{#ff5555}` | Goes on in this color, until `{#}` |
 | `{coin.png}` | A [picture](editor.md#pictures), as high as a capital letter. `{coin.png 3}` is one frame of it. |
-| `{jump}` | [The key](input.md#show-the-key-in-a-text) for the action `jump` |
+| `{jump}` | [The key](input.md#show-the-key-in-a-text) for the action `jump`, and `{jump 2}` the one of player 2 |
 
 So `Pay {#ffcc33}20{#} {coin.png} with {buy}` shows a yellow 20, a coin and a key.
 
@@ -183,6 +237,9 @@ Changes how an object is drawn, together with everything inside of it.
 | Order | 0 | Added to the **Order** of the object and of everything inside of it, so that all of it goes to the front or the back at once |
 | By height | off | Whoever stands further down is in front, as in games that are seen from above at an angle |
 | Foot | 0 | How far below its middle it stands on the ground. A line shows it in the scene while the object is selected. |
+| Stays visible | off | Draws it also where it is smaller than a pixel on the screen, as large as a pixel. |
+
+What is smaller than a pixel on the screen, such as a unit on a very large map that a camera sees from far up, would flicker as it moves, so the game leaves it out. Switch **Stays visible** on for what has to be seen even then. The scene of the editor shows everything.
 
 With **By height** on the player, the enemies and the trees, somebody can walk behind a tree and in front of it. It sorts all things that have it and the same **Order**. An object with several parts, such as a tree with a trunk and a crown, needs it only on the outermost one, and then stays together.
 
@@ -215,6 +272,7 @@ Lets the object move by itself, fall and be pushed. [Physics](physics.md) explai
 | Bounce | 0 | How much speed it keeps when it hits something, from 0 to 1 |
 | Upright | off | Never falls over. Good for people. |
 | Falls through | off | Gets down through [platforms](physics.md#platforms-to-jump-through) that only stop what comes from above. For rules. |
+| Sleeps | on | Costs hardly any time once it [lies still](physics.md#what-lies-still-sleeps), until something happens to it |
 
 ### Collider
 
@@ -225,6 +283,7 @@ The part of an object that touches others. It can differ from the shape.
 | Form | Box | The same [forms](#shape) as for a shape. Only a round one is always a circle. |
 | Size | 1, 1 | Width and height. Round ones use the larger of the two. |
 | Points | nothing | The corners of a free form. The editor can also [find them in the picture](editor.md#free-forms). |
+| Offset | 0, 0 | Where its middle is, seen from the middle of the object, and turned and scaled with it: `0, -0.5` puts it half a unit down, such as at the foot of a tree. |
 | Solid | on | Stops bodies. If it is off, touches are only noticed, as for a coin or a goal. |
 | Friction | 0.5 | How well it grips, from 0 to 1. At 0, everything slides off. |
 | One way | off | Only stops what comes from above, for [platforms](physics.md#platforms-to-jump-through) |
@@ -240,6 +299,57 @@ Holds an object at one point, so that it can only turn: a door, a wheel, a seesa
 | To | nothing | The object it hangs on. With nothing, it hangs on the background. |
 | At | 0, 0 | The point that is held, seen from the middle of the object |
 | Spring | 0 | How strongly it turns back to where it started, from 0 to 5 swings per second |
+| Limited | off | Whether it only turns between **Lowest** and **Highest** |
+| Lowest | 0 | How far it turns clockwise from where it started, from -180 to 0 degrees |
+| Highest | 0 | The same counterclockwise, from 0 to 180 degrees. From -180 to 180 it stops 2 degrees short of each end, which are the same place |
+| Motor speed | 0 | Degrees per second that its motor turns it, counterclockwise, from -720 to 720 |
+| Motor force | 0 | The force of the motor, from 0 to 100. With 1, it just lifts a weight of 1 that sits one unit from the point. 0 means no motor. |
+| Breaks at | 0 | It comes off once it has to hold more than this weight, from 0 to 100. 0 means never. |
+| Collides | off | Whether the object and what it hangs on can hit each other |
+
+See [Hinges](physics.md#hinges).
+
+### Rail
+
+Holds an object on a line, so that it can only slide along it and not turn: a lift, a drawer, a piston, a sliding door. The object needs a **Body**.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| To | nothing | What the line belongs to. With nothing, it belongs to the background. |
+| At | 0, 0 | The point of the object that is on the line, seen from its middle |
+| Direction | 0 | Which way the line goes, in degrees: 0 to the right, 90 upward. It turns with what it belongs to. |
+| Spring | 0 | How strongly it slides back to where it started, from 0 to 5 swings per second |
+| Limited | off | Whether it only slides between **Lowest** and **Highest** |
+| Lowest | 0 | How far it slides back from where it started, from -10 to 0 |
+| Highest | 0 | How far it slides along **Direction**, from 0 to 10 |
+| Motor speed | 0 | Units per second that its motor moves it along **Direction**, from -20 to 20 |
+| Motor force | 0 | The force of the motor, from 0 to 100. With 1, it just lifts a weight of 1. 0 means no motor. |
+| Breaks at | 0 | It comes off once it has to hold more than this weight sideways, from 0 to 100. 0 means never. |
+| Collides | off | Whether the object and what the line belongs to can hit each other |
+
+See [Rails](physics.md#rails).
+
+### Rope
+
+A rope from a point of the object to a point of another one, or of the background. It only pulls. The object needs nothing else, and a Body on either end is pulled.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| To | nothing | What the far end is tied to. With nothing, it is tied to the background. |
+| At | 0, 0 | The point of the object that the rope is tied to, seen from its middle |
+| There | 0, 3 | Where the far end is: seen from the middle of **To**, or else from where the object is at the start |
+| Loose | off | The far end hangs free. **There** then only says which way the rope lies at the start. |
+| Solid | off | Things touch it: it lies on floors, bends around corners and can carry somebody |
+| Length | 0 | How long it is, from 0 to 50 units. At 0, as long as the way between its ends at the start. |
+| Weight | 1 | What the whole rope weighs, from 0.1 to 20 |
+| Gravity | 20 | How fast it falls |
+| Drag | 0.25 | How much of its speed it loses to the air in each second, from 0 to 10 |
+| Breaks at | 0 | It tears once a piece has to hold more than this weight, from 0 to 1000. 0 means never. |
+| Width | 0.1 | How thick it is drawn, from 0 to 2 |
+| Color | brown | Its color |
+| Order | 0 | Whatever has a higher number is drawn on top |
+
+See [Ropes](physics.md#ropes).
 
 ### Camera
 
@@ -261,6 +371,8 @@ What the player sees. The view is centered on the object. If there are several, 
 | Shaking | | Only in a running game: how far the picture shakes right now |
 | Followed | | Only in a running game: what it followed in the last tick |
 
+A camera follows after all rules have run. What should stay next to it goes inside of it. A rule that places something by itself asks `world.next_camera_position(camera)`, or it would be a tick behind.
+
 **Follow** picks an object of the same scene. If the player is in a level and the camera in the main scene, [a rule tells it whom to follow](code.md#let-the-camera-follow).
 
 While the camera is selected, the scene shows its **Area** as a box.
@@ -281,6 +393,20 @@ Plays a WAV or OGG file. [Sound and music](sound.md) explains the details.
 | Reach | 0 | How far from the middle of the view it can be heard. With 0, it does not matter where the object is. |
 | Group | nothing | Sounds of a group get louder and quieter together. With nothing, it is `effects`, or `music` for music. |
 | Age | 0 | How many ticks ago it started. You only see this while the game runs. |
+
+### Acoustics
+
+Changes how sounds are heard while the middle of the view is inside of its area: muffled, in a large room, or with an echo. [Sound and music](sound.md#muffled-hall-and-echo) shows how.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Size | 8, 6 | How large the area is, around the object. With 0 by 0, it is everywhere. It does not turn with the object. |
+| Dull | 0 | Muffled, as behind a wall or under water, from 0 to 1 |
+| Hall | 0 | How much of a large room is heard around each sound, from 0 to 1 |
+| Hall size | 0.5 | How large that room is, which is how long it rings on, from 0 to 1 |
+| Echo | 0 | How loud each sound comes back, from 0 to 1 |
+| Echo after | 0.3 | After how many seconds it comes back, from 0.05 to 2 |
+| Group | nothing | Which group of sounds it changes. With nothing, it is `effects`. `all` is every sound. |
 
 ### Particles
 
@@ -353,6 +479,43 @@ Draws a line through points, or from one object to another, such as a rope, a la
 
 Nothing touches a line. [`world.on_line`](physics.md) tells a rule what is in its way. A rule gives it other points with `world.line[id].points = Path::new([vec2!(0, 0), vec2!(3, 1)])`.
 
+### Pathfinder
+
+Walks to a place or to another object, around the walls, and in a game seen from the side over ledges and gaps. [Finding ways](ways.md) shows how, and what rules can do with it.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| To | nothing | The object to go to, wherever it goes. Without one, it goes where a rule sends it. |
+| Speed | 3 | In units per second |
+| Stops at | 0.1 | How near it has to come to be there |
+| Grip | 1 | How quickly it gets up to speed. At 1 at once, lower like on ice. Below 1, a push to its body shows and wears off. |
+| Width | 0 | How wide it is, to find ways and to keep away from others. 0 takes the width of its collider. |
+| Others | Avoids | What it does about others who walk: it steers around them (**Avoids**), walks through them (**Passes**), or does not step aside, so that bodies push each other (**Shoves**) |
+| Turns | off | It turns toward where it walks |
+| Jump | 0 | How high it can jump, in a [game seen from the side](ways.md#games-seen-from-the-side). With 0 it does not jump. |
+
+### Follower
+
+Goes along a [Track](#track) or a [Line](#line). With a **Body**, physics moves it there, so that it carries what stands on it and pushes what is in its way.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Track | nothing | The object whose track or line it goes along |
+| Speed | 2 | In units per second. Below 0 it goes from the end to the start. |
+| Start | 0 | How far along the track it begins |
+| End | Stops | What it does at the end: **Stops**, **StartsOver** or **TurnsBack**. A closed track has no end. |
+| Aside | 0 | How far to the right of the track it goes |
+| Turns | off | It turns toward where it goes |
+
+### Track
+
+A set way for [followers](#follower). It is not seen. Put a **Line** on the same object if it should be.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Points | nothing | Where it goes, seen from the place of the object, such as `0 0, 4 0, 4 3` |
+| Closed | off | It goes back from the last point to the first |
+
 ### Tween
 
 Moves, turns, grows, colors and fades the object over time, with everything inside of it. [Move, turn and fade](effects.md#move-turn-and-fade) has examples.
@@ -407,6 +570,18 @@ Removes the object by itself, together with everything inside of it. This is for
 | Seconds | 1 | How long the object is there. With 0, it goes when its **Animation** is over and the last [particle](#particles) is gone, also of what is inside of it. Something that repeats is never over. |
 
 While the game runs, **Seconds** shows how much is left.
+
+### Far
+
+What an object does [far from the players](#far-from-the-players). An object without it does what the settings of the game say.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Does | `AsGame` | `Rests`: stands still. `Runs`: goes on as if somebody were there. `RunsSlower`: its rules run every few ticks, and physics leaves it alone, so that a walker or follower with a **Body** waits. `AsGame`: what the game says. |
+| Every | 10 | For `RunsSlower`: rules see it every so many ticks. There are 60 in a second. |
+| Counts time | off | Time goes on while it rests. `world.passed(id)` tells the rules how many ticks went by. |
+| Keeps awake | 0 | How far around it the world stays awake, as around a camera. A base that you watch over gets one. With a generator, all of that land is made: more than fits in memory is left out, and you are told. |
+| Always loaded | off | In a level that is loaded in regions: it is always in memory, and does not leave with its region. |
 
 ### Overlay
 
@@ -536,6 +711,7 @@ A number that the player changes with the mouse, or with left and right.
 | MouseSpeed | How fast the crosshair is |
 | Rumble | How strongly controllers shake, from 0 to 1 |
 | InterfaceSize | How large every overlay is that **resizes**. 1 is as you made it. |
+| Language | The [language](translations.md) of the game. Only for a picker, which lists all of them by itself. |
 | Own | A setting that only your game has, by its name |
 
 All of them are [settings](code.md#let-the-player-choose-settings), which an exported game remembers.

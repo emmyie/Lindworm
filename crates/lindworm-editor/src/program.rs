@@ -15,6 +15,9 @@ const USAGE: &str = "Usage:
   lindworm-editor [project]                        opens the editor
   lindworm-editor --no-plugins [project]           opens it without your own plugins
   lindworm-editor export <project> <platform>...   makes finished games
+  lindworm-editor export <project> --dev <platform>...
+                                                   makes games for yourself, in which F3
+                                                   shows how long they take
   lindworm-editor setup <project>                  lets cargo find the engine, to test
                                                    the game without the editor
   lindworm-editor mcp [project]                    lets an AI use the engine

@@ -10,13 +10,11 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use lindworm_sim::{Rng, Sim, StateHash, StateHasher};
-use lindworm_world::{
-    AnyTable, Blocks, ENGINE_VERSION, EntityId, Kind, Pads, Project, RandomPlayer, RunFile, Scene,
-    Wish,
-};
+use lindworm_world::{AnyTable, Blocks, EntityId, Kind, Pads, Project, RandomPlayer, Scene, Wish};
 
 use crate::failure::{Failure, Wrong, step_and_check};
 use crate::history::ROOM;
+use crate::run_file::{ENGINE_VERSION, RunFile};
 use crate::shorten::shorten;
 
 /// Ticks that are played from a kept state.

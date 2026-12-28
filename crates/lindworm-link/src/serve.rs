@@ -1,27 +1,27 @@
-use std::cell::RefCell;
 use std::io::{self, Read};
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::Arc;
+use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{mem, process, thread};
 
-use lindworm_run::{History, PartLists, message_of, shorten_while};
+use lindworm_run::{History, PartLists, RunFile, message_of, shorten_while};
 use lindworm_world::__private::EFFECT_TABLES;
 use lindworm_world::{
-    Cells, EntityId, Field, Kind, Objects, Pads, Project, RandomPlayer, RunFile, Scene, Sim,
+    Cells, EntityId, Field, Kind, Objects, Pads, Project, RandomPlayer, Scene, Sim,
 };
 
 use crate::clock::{RuleClock, nanos};
-use crate::describe::{point, settings, soundscape, wish};
+use crate::describe::{exact_point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
-use crate::message::LONGEST_TRACE;
+use crate::listed::{Listed, Listing};
+use crate::maps::Maps;
 use crate::process::VERSION;
 use crate::{
-    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named,
-    ObjectInfo, Rows, Scenery, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work,
-    describe, picture,
+    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named, Rows,
+    Scenery, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work, describe,
+    describe_tables, picture,
 };
 
 /// How often the editor hears that the game still works on a long answer.
@@ -29,9 +29,8 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(1);
 /// For a game whose ticks are slow, so that nobody waits long for a shorter run.
 const LONGEST_SHORTENING: Duration = Duration::from_secs(20);
 
-thread_local! {
-    static PANIC_PLACE: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
-}
+/// Where the last panic happened. Rules can panic on any thread.
+static PANIC_PLACE: Mutex<Option<(String, u32)>> = Mutex::new(None);
 
 /// A table that misses an object only knows its number. This puts the name in front
 /// of it, so that `#4.0 has no Coin` becomes `Star (#4.0) has no Coin`.
@@ -54,11 +53,7 @@ pub fn serve<W: Project>() -> io::Result<()> {
         eprintln!("This game runs inside the Lindworm editor. Open its folder there.");
         return Ok(());
     }
-    // Panics are reported together with the tick they happened in.
-    panic::set_hook(Box::new(|info| {
-        let place = info.location().map(|place| (place.file().to_owned(), place.line()));
-        PANIC_PLACE.set(place);
-    }));
+    panic::set_hook(Box::new(note_place));
     // Rules and bots are caught where they run. A panic anywhere else, such as while
     // a past tick is repeated, ends the game, which then has to say why.
     panic::catch_unwind(answer_the_editor::<W>).unwrap_or_else(|panic| {
@@ -75,7 +70,8 @@ fn answer_the_editor<W: Project>() -> io::Result<()> {
     let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
     let checks = W::CHECKS.iter().map(|(name, _)| (*name).to_owned()).collect();
     let rules = W::SYSTEMS.iter().map(|system| system.name.to_owned()).collect();
-    send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks, rules })?;
+    let (components, tables) = (describe::<W>(), describe_tables::<W>());
+    send(&FromGame::Ready { engine, components, tables, bots, checks, rules })?;
     let mut host = Host::<W>::new();
     let mut next = messages.recv().ok();
     while let Some(message) = next {
@@ -122,9 +118,19 @@ fn stop_at_unreadable() -> ! {
     process::exit(1)
 }
 
+/// Keeps the place of a panic, to report it together with the tick it happened in.
+fn note_place(info: &PanicHookInfo<'_>) {
+    let place = info.location().map(|place| (place.file().to_owned(), place.line()));
+    *panic_place() = place;
+}
+
+fn panic_place() -> MutexGuard<'static, Option<(String, u32)>> {
+    PANIC_PLACE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Where the last panic happened, to follow what it said.
 fn place_of_panic() -> String {
-    let place = PANIC_PLACE.take();
+    let place = panic_place().take();
     place.map(|(file, line)| format!(" ({file}:{line})")).unwrap_or_default()
 }
 
@@ -199,6 +205,10 @@ struct Host<W: Project> {
     crash: Option<CrashInfo>,
     broken: Option<BrokenCheck>,
     watched: Option<EntityId>,
+    /// What the editor has of the maps, so that only what changes is sent.
+    maps: Maps,
+    /// What the editor has of the list of objects, for the same reason.
+    listed: Listed,
     /// The shape of what shows the game, if somebody said it. It can be another one than that
     /// in the inputs, which come from an earlier day when a run is repeated.
     window: Option<u16>,
@@ -207,7 +217,21 @@ struct Host<W: Project> {
     /// What the last tick took, until the editor was told.
     took: Option<Work>,
     /// How long it took to write the last moment for the editor, and how many bytes it had.
-    sent: (u32, u32),
+    sent: (u32, u64),
+}
+
+/// How many of the newest ticks of a run show first in the graphs. The older ones follow.
+const NEWEST_TRACE: u32 = 20_000;
+
+/// Which ticks an answer about graphs is about.
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    /// The newest ones. Older ones follow.
+    Newest,
+    /// Those before [`Asked::Newest`].
+    Earlier,
+    /// Only those that came after an earlier answer.
+    More,
 }
 
 /// The graphs of one object, as far as they are made. They end at the tick that was
@@ -218,10 +242,9 @@ struct Tracing<W: Project> {
     first: u32,
     last: u32,
     object: EntityId,
-    /// Only what came after an earlier answer was asked for.
-    is_more: bool,
+    asked: Asked,
     fields: Vec<(String, String)>,
-    path: Vec<Option<[f32; 2]>>,
+    path: Vec<Option<[f64; 2]>>,
     /// Of `x` and `y` for each field. A field with one number has only `x`.
     numbers: Vec<[Vec<Option<f32>>; 2]>,
 }
@@ -246,6 +269,8 @@ impl<W: Project> Host<W> {
             crash: None,
             broken: None,
             watched: None,
+            maps: Maps::default(),
+            listed: Listed::default(),
             window: None,
             tracing: None,
             took: None,
@@ -349,9 +374,17 @@ impl<W: Project> Host<W> {
     }
 
     fn run(&mut self, seed: u64, scene: &str, inputs: &[Inputs]) -> io::Result<()> {
-        let scene = Scene::parse(scene).map_err(io::Error::other)?;
-        let issues = lindworm_world::check::<W>(&scene);
-        self.history = History::new(seed, &scene);
+        // Reading and loading a large scene takes a while, and runs no rules that could hang.
+        let load = || {
+            let scene = Scene::parse(scene).map_err(io::Error::other)?;
+            let issues = lindworm_world::check::<W>(&scene);
+            // The editor has each level in one piece. The run plays it as an export does.
+            let scene = scene.in_regions();
+            let history = History::new(seed, &scene);
+            io::Result::Ok((scene, issues, history))
+        };
+        let (scene, issues, history) = with_signs_of_life(|| true, load)?;
+        self.history = history;
         self.scene = scene;
         self.told_strays = None;
         self.before_end = None;
@@ -359,6 +392,7 @@ impl<W: Project> Host<W> {
         self.crash = None;
         self.broken = None;
         let issues = issues.into_iter().map(|issue| IssueInfo {
+            row: issue.row,
             scene: issue.scene,
             object: issue.object,
             component: issue.component,
@@ -402,7 +436,7 @@ impl<W: Project> Host<W> {
             tick: crash.tick + 1,
             system: crash.system.to_owned(),
             message: crash.message,
-            place: PANIC_PLACE.take(),
+            place: panic_place().take(),
         });
         look_back(self.history.repeated(), || self.history.repair())?;
         // Only now is the world whole again, to ask it for names.
@@ -500,6 +534,9 @@ impl<W: Project> Host<W> {
         let tick = tick.min(end);
         let (watched, crash, broken) = (self.watched, self.crash.clone(), self.broken.clone());
         let (window, took, (sending, bytes)) = (self.window, self.took.take(), self.sent);
+        // Taken out, because the state that is shown is borrowed from here.
+        let mut maps = mem::take(&mut self.maps);
+        let mut listed = mem::take(&mut self.listed);
         let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
         let watched = watched.filter(is_there);
@@ -511,22 +548,26 @@ impl<W: Project> Host<W> {
             Some(window) => world.pictures_in(window),
             None => vec![world.picture()],
         };
-        let views =
+        let mut views =
             with_signs_of_life(|| true, || seen().iter().map(picture).collect::<Vec<Scenery>>());
+        maps.pack(&mut views);
         let picture = nanos(start.elapsed());
         let blocks = world.blocks();
-        let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
-            id: id.to_bits(),
-            scene_id: object.scene_id,
-            part_of: object.part_of.map(EntityId::to_bits),
-            name: object.name.clone(),
-            parent: object.parent.map(EntityId::to_bits),
-        });
+        let (objects, gone_objects) =
+            listed.pack(blocks.objects.iter().map(|(id, object)| Listing {
+                id: id.to_bits(),
+                scene_id: object.scene_id,
+                part_of: object.part_of.map(EntityId::to_bits),
+                name: &object.name,
+                parent: object.parent.map(EntityId::to_bits),
+                far_away: blocks.resting.is_far(id),
+            }));
         let values = blocks.debug.values().iter();
         let moment = FromGame::Moment(Box::new(Moment {
             tick,
             end,
-            objects: objects.collect(),
+            objects: Arc::new(objects),
+            gone_objects,
             level: blocks.objects.level().map(EntityId::to_bits),
             views,
             sounds: soundscape(&world.soundscape()),
@@ -540,6 +581,8 @@ impl<W: Project> Host<W> {
             values: values.map(|named| (named.name.clone(), named.value.clone())).collect(),
             work: took.map(|took| Work { picture, sending, bytes, ..took }),
         }));
+        self.maps = maps;
+        self.listed = listed;
         let start = Instant::now();
         let bytes = framing::write(&mut io::stdout().lock(), &moment)?;
         self.sent = (nanos(start.elapsed()), bytes);
@@ -620,21 +663,11 @@ impl<W: Project> Host<W> {
         after: Option<u32>,
     ) -> Tracing<W> {
         let last = self.history.last_tick();
-        let wanted = after.map_or(0, |after| after.saturating_add(1).min(last));
-        let first = last.saturating_sub(LONGEST_TRACE).max(wanted);
-        let numbers = vec![Default::default(); fields.len()];
-        let mut tracing = Tracing {
-            sim: self.history.walk_from(first),
-            first,
-            last,
-            object,
-            is_more: after.is_some(),
-            fields,
-            path: Vec::new(),
-            numbers,
+        let (first, asked) = match after {
+            Some(after) => (after.saturating_add(1).min(last), Asked::More),
+            None => (last.saturating_sub(NEWEST_TRACE), Asked::Newest),
         };
-        tracing.read();
-        tracing
+        Tracing::new(&self.history, object, fields, [first, last], asked)
     }
 
     /// Goes on with unfinished graphs, and sends them when they are done. It stops
@@ -643,25 +676,27 @@ impl<W: Project> Host<W> {
         &mut self,
         mut asked: impl FnMut() -> Option<ToGame>,
     ) -> io::Result<Option<ToGame>> {
-        let Some(mut tracing) = self.tracing.take() else { return Ok(None) };
-        let history = &self.history;
-        let message = look_back(self.history.repeated(), || {
-            while tracing.sim.tick() < tracing.last {
-                if let Some(message) = asked() {
-                    return Some(message);
+        while let Some(mut tracing) = self.tracing.take() {
+            let history = &self.history;
+            let message = look_back(self.history.repeated(), || {
+                while tracing.sim.tick() < tracing.last {
+                    if let Some(message) = asked() {
+                        return Some(message);
+                    }
+                    history.walk_on(&mut tracing.sim);
+                    tracing.read();
                 }
-                history.walk_on(&mut tracing.sim);
-                tracing.read();
+                None
+            })?;
+            if message.is_some() {
+                self.tracing = Some(tracing);
+                return Ok(message);
             }
-            None
-        })?;
-        if message.is_some() {
-            self.tracing = Some(tracing);
-        } else {
             self.tell_strays()?;
+            self.tracing = tracing.earlier(&self.history);
             send(&tracing.answer())?;
         }
-        Ok(message)
+        Ok(None)
     }
 
     /// Gives up unfinished graphs, because the run changes. The editor takes them for
@@ -676,6 +711,27 @@ impl<W: Project> Host<W> {
 }
 
 impl<W: Project> Tracing<W> {
+    fn new(
+        history: &History<W>,
+        object: EntityId,
+        fields: Vec<(String, String)>,
+        [first, last]: [u32; 2],
+        asked: Asked,
+    ) -> Tracing<W> {
+        let numbers = vec![Default::default(); fields.len()];
+        let sim = history.walk_from(first);
+        let path = Vec::new();
+        let mut tracing = Tracing { sim, first, last, object, asked, fields, path, numbers };
+        tracing.read();
+        tracing
+    }
+
+    /// The ticks before the newest ones, if there are any.
+    fn earlier(&self, history: &History<W>) -> Option<Tracing<W>> {
+        let ticks = [0, self.first.checked_sub(1).filter(|_| self.asked == Asked::Newest)?];
+        Some(Tracing::new(history, self.object, self.fields.clone(), ticks, Asked::Earlier))
+    }
+
     /// Notes the tick of `sim`, if the graphs reach that far back.
     fn read(&mut self) {
         if self.sim.tick() < self.first {
@@ -685,7 +741,7 @@ impl<W: Project> Tracing<W> {
         let world = self.sim.game();
         let blocks = world.blocks();
         let place = blocks.place.get(id).map(|_| blocks.objects.place(blocks.place, id));
-        self.path.push(place.map(|place| point(place.position)));
+        self.path.push(place.map(|place| exact_point(place.position)));
         let tables = world.tables();
         for ((component, field), numbers) in self.fields.iter().zip(&mut self.numbers) {
             let table = tables.iter().find(|(name, _)| name == component);
@@ -699,7 +755,9 @@ impl<W: Project> Tracing<W> {
 
     fn answer(self) -> FromGame {
         let object = self.object.to_bits();
-        let mut traces = Traces { object, first: self.first, path: self.path, fields: Vec::new() };
+        let goes_on = self.asked == Asked::Newest && self.first > 0;
+        let (first, path) = (self.first, self.path);
+        let mut traces = Traces { object, first, path, fields: Vec::new(), goes_on };
         for ((component, field), [x, y]) in self.fields.into_iter().zip(self.numbers) {
             let trace = |axis: &str, values| FieldTrace {
                 component: component.clone(),
@@ -713,7 +771,11 @@ impl<W: Project> Tracing<W> {
                 traces.fields.push(trace("", x));
             }
         }
-        if self.is_more { FromGame::MoreTraces(traces) } else { FromGame::Traces(traces) }
+        match self.asked {
+            Asked::Newest => FromGame::Traces(traces),
+            Asked::Earlier => FromGame::EarlierTraces(traces),
+            Asked::More => FromGame::MoreTraces(traces),
+        }
     }
 }
 
@@ -765,7 +827,11 @@ fn shown(field: &Field, text: String) -> String {
     if field.kind != Kind::Tiles {
         return text;
     }
-    match Cells::parse(&text).map_or(0, |cells| cells.iter().count()) {
+    tile_count(Cells::parse(&text).map_or(0, |cells| cells.len()))
+}
+
+fn tile_count(count: usize) -> String {
+    match count {
         1 => "1 tile".to_owned(),
         count => format!("{count} tiles"),
     }
@@ -779,6 +845,16 @@ fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
             continue;
         }
         let value = |field: &Field| {
+            // The map of the game can be very large. It is counted as it is, and its text is
+            // not written anew in every tick.
+            let is_map = name == "tiles" && field.kind == Kind::Tiles;
+            if is_map && let Some(cells) = map_of(now, id) {
+                let old = before.and_then(|world| map_of(world, id)).filter(|old| *old != cells);
+                let [now, before] =
+                    [Some(cells), old].map(|cells| cells.map(|c| tile_count(c.len())));
+                let now = now.unwrap_or_default();
+                return Value { field: field.name.to_owned(), now, before };
+            }
             let text = table.read(id, field.name, now.blocks().objects).unwrap_or_default();
             let old = old_tables
                 .as_ref()
@@ -788,12 +864,49 @@ fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
         };
         parts.push((name.to_owned(), table.fields().iter().map(value).collect()));
     }
-    Watched { object: id.to_bits(), parts }
+    Watched { object: id.to_bits(), parts, way: way_of(now, id) }
+}
+
+fn map_of<W: Project>(world: &W, id: EntityId) -> Option<&Cells> {
+    Some(&world.blocks().tiles.get(id)?.cells)
+}
+
+/// Where a pathfinder walks, from where it is.
+fn way_of<W: Project>(now: &W, id: EntityId) -> Vec<[f64; 2]> {
+    let blocks = now.blocks();
+    let walker = blocks.pathfinder.get(id).filter(|walker| walker.is_walking());
+    let Some(walker) = walker else { return Vec::new() };
+    let at = blocks.objects.place(blocks.place, id).position;
+    core::iter::once(at).chain(walker.route()).map(exact_point).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_watched_map_is_shown_as_how_many_tiles_it_has() {
+        use lindworm_world as lindworm;
+        lindworm::project! {
+            components {}
+            systems {}
+        }
+        let text = "lindworm-scene 1\n\nobject 1 Map\n  place\n  tiles\n";
+        let (mut world, _) = World::load(0, &lindworm::Scene::parse(text).unwrap());
+        let map = world.objects.iter().next().unwrap().0;
+        let fields = |watched: Watched| {
+            let cells = watched.parts.into_iter().filter(|(name, _)| name == "tiles");
+            let cells = cells.flat_map(|(_, values)| values).find(|value| value.field == "cells");
+            cells.map(|value| (value.now, value.before)).unwrap()
+        };
+        let same = fields(values(&world, Some(&world), map));
+        assert_eq!(same, ("0 tiles".to_owned(), None));
+        let before = world.clone();
+        let tile = Some(lindworm::Tile::new(0));
+        world.tiles[map].cells.set(lindworm::Cell::new(3, 4), tile);
+        let changed = fields(values(&world, Some(&before), map));
+        assert_eq!(changed, ("1 tile".to_owned(), Some("0 tiles".to_owned())));
+    }
 
     #[test]
     fn a_crash_names_the_object_that_lacks_a_component() {
@@ -806,5 +919,17 @@ mod tests {
         };
         assert_eq!(named(star), "Star (#0.0) has no Coin.");
         assert_eq!(named(nameless), "#1.0 has no Coin.");
+    }
+
+    /// Rules also run on helper threads, and whoever reports the panic is not on those.
+    #[test]
+    fn a_panic_on_another_thread_still_says_where_it_was() {
+        let before = panic::take_hook();
+        panic::set_hook(Box::new(note_place));
+        let other = thread::spawn(|| panic!("on a thread of its own")).join();
+        let place = place_of_panic();
+        panic::set_hook(before);
+        assert!(other.is_err());
+        assert!(place.contains("serve.rs:"), "{place:?}");
     }
 }

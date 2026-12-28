@@ -51,7 +51,7 @@ fn shown_text(workspace: &Workspace) -> String {
     let DrawnLook::Text(words) = &scenery.items[0].look else { panic!("it is a text") };
     let key = |action| words.keys.iter().find(|key| key.action == action);
     let shown = pieces(&words.text).into_iter().map(|piece| match piece {
-        Piece::Letters(letters) => letters.to_owned(),
+        Piece::Letters(letters) => letters.into_owned(),
         Piece::Action(action) => key(action).map_or(action.to_owned(), |key| key.label.clone()),
         _ => panic!("nothing else is in it"),
     });
@@ -123,7 +123,8 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
 
     // An AI plays with the same names.
     let folder = bench.workspace.folder.root().to_owned();
-    let home = Home { folder, recent: Vec::new, kept: Default::default() };
+    let home =
+        Home { folder, recent: Vec::new, kept: Default::default(), calls: Default::default() };
     let ask = |tool: &str, arguments: Value| mcp::call(tool, &arguments, &home).expect(tool);
     let played = json!({ "inputs": [{ "ticks": 10, "held": ["walk"] }] });
     ask("play", played).unwrap();

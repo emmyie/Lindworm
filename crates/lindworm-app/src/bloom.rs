@@ -31,7 +31,10 @@ pub(crate) struct Bloom {
     widen: wgpu::RenderPipeline,
     shine: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
-    pictures: Option<Pictures>,
+    /// One for each height of a view that glows. Views of one height share it.
+    sets: Vec<Pictures>,
+    /// The one of the last [`light`](Bloom::light).
+    current: usize,
 }
 
 struct Pictures {
@@ -40,6 +43,7 @@ struct Pictures {
     light: Step,
     /// Each smaller than the one before.
     steps: Vec<Step>,
+    is_used: bool,
 }
 
 struct Step {
@@ -113,8 +117,14 @@ impl Bloom {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
-            pictures: None,
+            sets: Vec::new(),
+            current: 0,
         }
+    }
+
+    /// Call it before each picture. It lets go of what the last one did not use.
+    pub fn begin(&mut self) {
+        self.sets.retain_mut(|set| std::mem::take(&mut set.is_used));
     }
 
     /// What the shapes that glow are drawn on. It is as large as the target. `rows` is the
@@ -129,13 +139,18 @@ impl Bloom {
             let light = &known.light.picture;
             [light.width(), light.height()] == size && known.rows == rows
         };
-        if !self.pictures.as_ref().is_some_and(fits) {
-            self.pictures = Some(self.make(device, size, rows));
-        }
-        &self.pictures.as_ref().expect("they were just made").light.view
+        self.current = self.sets.iter().position(fits).unwrap_or_else(|| {
+            self.sets.push(self.make(device, size, rows));
+            self.sets.len() - 1
+        });
+        let set = &mut self.sets[self.current];
+        set.is_used = true;
+        &set.light.view
     }
 
     fn make(&self, device: &wgpu::Device, size: [u32; 2], rows: f32) -> Pictures {
+        #[cfg(test)]
+        MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let step = |format, size| {
             let picture = picture_of(device, format, size);
             let bind = |pipeline| bind_picture(device, pipeline, &self.sampler, &picture);
@@ -156,7 +171,7 @@ impl Bloom {
             step(self.step_format, size.map(|side| ((side as f32 * part).round() as u32).max(1)))
         });
         let steps = steps.collect();
-        Pictures { rows, light: step(LIGHT, size), steps }
+        Pictures { rows, light: step(LIGHT, size), steps, is_used: false }
     }
 
     /// Adds the light to the target, but only inside of the view, which is given with its
@@ -168,7 +183,7 @@ impl Bloom {
         view: [f32; 4],
         strength: f32,
     ) {
-        let Some(Pictures { light, steps, .. }) = &self.pictures else { return };
+        let Some(Pictures { light, steps, .. }) = self.sets.get(self.current) else { return };
         let Some(first) = steps.first() else { return };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         draw(encoder, &self.gather, &light.gather, &first.view, clear, |pass| {
@@ -195,6 +210,10 @@ impl Bloom {
         });
     }
 }
+
+/// How many sets of pictures for glow were made, for the tests.
+#[cfg(test)]
+pub(crate) static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Fills a picture with what the pipeline makes of another one.
 fn draw(

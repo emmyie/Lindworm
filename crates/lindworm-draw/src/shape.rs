@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::{Color, Spot};
+use crate::{Color, OWN_TEXTURE, Spot};
 
 /// A box with styled corners, or a letter or picture from an
 /// [`Atlas`](crate::Atlas).
@@ -36,6 +36,19 @@ pub struct Shape {
     pub glow: f32,
 }
 
+/// What [`Shape::reads`] of the textures of pictures.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reads {
+    Nothing,
+    /// The atlases that small pictures share.
+    Pages,
+    /// The picture with this place among those with a texture of their own.
+    Own(usize),
+}
+
+/// The page of a picture is above what the source says otherwise. The same as in the shader.
+const PAGE_SHIFT: u32 = 16;
+
 const BOX: u32 = 0;
 const LETTER: u32 = 1;
 const PIXEL_PICTURE: u32 = 2;
@@ -47,8 +60,11 @@ const SMOOTH_SIGN: u32 = 7;
 const SIGN_LINE: u32 = 8;
 const PIXEL_SIGN: u32 = 9;
 const RIBBON: u32 = 10;
+const CHART: u32 = 11;
 /// Added to one of the numbers above if the edges are not blended.
 const HARD: u32 = 256;
+/// Added as well if a picture that is drawn small stays made of sharp pixels.
+const SHARP_SMALL: u32 = 512;
 
 /// How far the picture of a [smooth sign](Shape::smooth_sign) reaches out from its edge,
 /// in pixels of the atlas. The shader knows this number too.
@@ -114,6 +130,14 @@ impl Shape {
         Shape { source: self.source | HARD, ..self }
     }
 
+    /// Whether a picture or tile that is drawn smaller than it is shows single pixels of it
+    /// then, and not the mean of those next to each other. Call this after what chooses what is
+    /// drawn.
+    pub const fn sharp_when_small(self, is_sharp: bool) -> Shape {
+        let source = if is_sharp { self.source | SHARP_SMALL } else { self.source };
+        Shape { source, ..self }
+    }
+
     /// Only what `growth` adds to a [smooth sign](Shape::smooth_sign).
     pub const fn sign_line(self) -> Shape {
         Shape { source: SIGN_LINE, ..self }
@@ -133,7 +157,8 @@ impl Shape {
         smooth: bool,
         color: Color,
     ) -> Shape {
-        let source = if smooth { SMOOTH_PICTURE } else { PIXEL_PICTURE };
+        let kind = if smooth { SMOOTH_PICTURE } else { PIXEL_PICTURE };
+        let source = kind | (spot.page as u32) << PAGE_SHIFT;
         Shape { spot: numbers(spot), source, ..Shape::rect(center, half, color) }
     }
 
@@ -146,8 +171,43 @@ impl Shape {
         smooth: bool,
         color: Color,
     ) -> Shape {
-        let source = if smooth { SMOOTH_TILE } else { PIXEL_TILE };
+        let kind = if smooth { SMOOTH_TILE } else { PIXEL_TILE };
+        let source = kind | (spot.page as u32) << PAGE_SHIFT;
         Shape { source, ..Shape::picture(center, half, spot, smooth, color) }
+    }
+
+    /// A small picture of a part of a map, which can be slanted, as isometric maps are. It
+    /// reaches from its `center` by `across` to the right side of its picture, and by `down` to
+    /// the bottom. Its spot is in the atlas of charts, and it is multiplied with the color.
+    pub fn chart(
+        center: [f32; 2],
+        across: [f32; 2],
+        down: [f32; 2],
+        spot: Spot,
+        color: Color,
+    ) -> Shape {
+        let half = [across[0].hypot(across[1]), down[0].hypot(down[1])];
+        let corners = [across[0], across[1], down[0], down[1]];
+        Shape { corners, spot: numbers(spot), source: CHART, ..Shape::rect(center, half, color) }
+    }
+
+    /// Which texture of pictures it reads, if it reads any.
+    pub fn reads(&self) -> Reads {
+        let kind = self.source % HARD;
+        if ![PIXEL_PICTURE, SMOOTH_PICTURE, PIXEL_TILE, SMOOTH_TILE].contains(&kind) {
+            return Reads::Nothing;
+        }
+        let page = (self.source >> PAGE_SHIFT) as u16;
+        match page.checked_sub(OWN_TEXTURE) {
+            Some(number) => Reads::Own(usize::from(number)),
+            None => Reads::Pages,
+        }
+    }
+
+    /// Whether it is a [chart](Shape::chart), whose corners are the two directions from its
+    /// center, and not sizes of corners.
+    pub fn is_chart(&self) -> bool {
+        self.source % HARD == CHART
     }
 
     pub(crate) const fn with_corners(self, first: usize, count: usize) -> Shape {

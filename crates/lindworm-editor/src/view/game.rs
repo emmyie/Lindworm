@@ -1,13 +1,15 @@
 use lindworm_app::{Controls, Layer};
-use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, Inputs, PointerInfo, Scenery};
-use lindworm_player::{Fit, KeyReader, layers, paint_crosshair};
+use lindworm_draw::{Canvas, Color};
+use lindworm_link::{Drawn, DrawnLook, Inputs, PointerInfo, Scenery};
+use lindworm_player::{Fit, KeyReader, fill_layers, paint_crosshair};
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
 use lindworm_world::Pads;
 
+use super::paint::Sketch;
 use super::sound::show_volume;
 use super::{HEADER, action_button, focus_on_click, paint, stats};
 use crate::actions::{self, Action};
+use crate::outline::At;
 use crate::run::Phase;
 use crate::workspace::{Focus, Workspace};
 
@@ -85,7 +87,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         workspace.fonts.loaded.measure(view, &workspace.pictures.loaded);
     }
     let whole = [area.left, area.top, area.width, area.height];
-    let mut layers = layers(&views, whole, workspace.media());
+    let mut layers = Vec::new();
+    fill_layers(&mut layers, &views, whole, workspace.media());
     let parts: Vec<Shown> =
         views.iter().zip(&layers).map(|(view, layer)| Shown::new(view, layer.viewport)).collect();
     let fit = Fit::new(&views[0], [area.width, area.height]);
@@ -103,8 +106,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         let found = parts.iter().map(|part| part.item_at(mouse)).enumerate();
         let found = found.filter_map(|(place, item)| Some((place, item?))).next_back();
         if let Some((place, item)) = found.filter(|_| ui.hovers(area)) {
-            let (canvas, point) = (&mut layers[place].canvas, parts[place].fit.point);
-            paint::outline_figure(canvas, &paint::figure(item), point, ui.accent.opacity(0.6));
+            let part = &parts[place];
+            let figure = paint::figure(part.view, item);
+            let color = ui.accent.opacity(0.6);
+            part.sketch(&mut layers[place].canvas).outline_figure(&figure, 1.0, color);
         }
         if ui.clicks(area) {
             let object = found.map(|(_, item)| item.object);
@@ -116,12 +121,17 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let misses_path = workspace.view.paths && is_frozen && workspace.run.watched().is_none();
     let watched = workspace.run.watched();
     for (part, layer) in parts.iter().zip(&mut layers) {
-        let (canvas, point) = (&mut layer.canvas, part.fit.point);
+        let mut sketch = part.sketch(&mut layer.canvas);
         if workspace.view.paths && is_frozen && !part.view.is_clear {
-            draw_path(workspace, ui, canvas, point);
+            draw_path(workspace, ui, &mut sketch, part.fit.point);
         }
-        for item in part.view.items.iter().filter(|item| Some(item.object) == watched) {
-            paint::outline_figure(canvas, &paint::figure(item), 1.5 * point, ui.accent);
+        if !part.view.is_clear {
+            draw_way(workspace, ui, &mut sketch);
+        }
+        // The rows of a map have the same object as the map, which is outlined as a whole.
+        let items = part.view.items.iter().filter(|it| !matches!(it.look, DrawnLook::TileRow(_)));
+        for item in items.filter(|item| Some(item.object) == watched) {
+            sketch.outline_figure(&paint::figure(part.view, item), 1.5, ui.accent);
         }
     }
     let pointer = workspace.run.moment().map(|moment| moment.settings.pointer);
@@ -171,36 +181,54 @@ impl Shown<'_> {
         self.fit.world([mouse[0] - middle[0], middle[1] - mouse[1]])
     }
 
+    fn sketch<'a>(&'a self, canvas: &'a mut Canvas) -> Sketch<'a> {
+        Sketch::new(canvas, self.view, self.fit.point)
+    }
+
     /// The topmost thing at a point on the screen.
     fn item_at(&self, mouse: [f32; 2]) -> Option<&Drawn> {
-        let item = paint::item_at(self.view, self.world(mouse), 3.0 * self.fit.point);
+        let at = self.view.in_world(self.world(mouse));
+        let item = paint::item_at(self.view, at, f64::from(3.0 * self.fit.point));
         item.filter(|_| self.area.contains(mouse))
     }
 }
 
 /// Where the selected object was, and in fainter color where it will be.
-fn draw_path(workspace: &Workspace, ui: &Ui, canvas: &mut Canvas, point: f32) {
+fn draw_path(workspace: &Workspace, ui: &Ui, sketch: &mut Sketch, point: f32) {
     let Some(traces) = workspace.run.traces() else { return };
     let now = workspace.run.ticks().0.saturating_sub(traces.first) as usize;
-    let mut last: Option<[f32; 2]> = None;
+    let mut last: Option<At> = None;
     for (tick, place) in traces.path.iter().enumerate() {
-        let Some(place) = place else {
+        let Some(place) = *place else {
             last = None;
             continue;
         };
         let Some(from) = last else {
-            last = Some(*place);
+            last = Some(place);
             continue;
         };
         let length = (place[0] - from[0]).hypot(place[1] - from[1]);
         // Short pieces would only cost time.
-        if length < 5.0 * point && tick != now {
+        if length < f64::from(5.0 * point) && tick != now {
             continue;
         }
         // Not transparent, because the pieces overlap.
-        let color = canvas.background.mix(ui.accent, if tick <= now { 0.85 } else { 0.3 });
-        canvas.shapes.push(Shape::line(from, *place, 2.0 * point, color));
-        last = Some(*place);
+        let color = sketch.canvas.background.mix(ui.accent, if tick <= now { 0.85 } else { 0.3 });
+        sketch.line(from, place, 2.0, color);
+        last = Some(place);
+    }
+}
+
+/// Where the selected pathfinder is walking: a thin line with a dot at each corner, unlike the
+/// trail of where an object was.
+fn draw_way(workspace: &Workspace, ui: &Ui, sketch: &mut Sketch) {
+    let watched = workspace.run.moment().and_then(|moment| moment.watched.as_ref());
+    let Some(watched) = watched.filter(|it| Some(it.object) == workspace.run.watched()) else {
+        return;
+    };
+    for pair in watched.way.windows(2) {
+        sketch.line(pair[0], pair[1], 1.0, ui.accent);
+        sketch.dot(pair[1], 3.5, ui.accent);
     }
 }
 

@@ -4,6 +4,7 @@ use lindworm_draw::Color;
 use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 
 use super::input::{self, NewKey};
+use super::painting::{self, Painting};
 use super::search::{self, Search};
 use super::{export, files, shortcuts};
 use crate::actions::{Action, Request};
@@ -23,15 +24,20 @@ const LINE: f32 = 19.0;
 pub enum NewKind {
     Scene,
     Component,
+    Table,
     Code,
     Folder,
 }
 
 impl NewKind {
+    pub const ALL: [NewKind; 5] =
+        [NewKind::Scene, NewKind::Component, NewKind::Table, NewKind::Code, NewKind::Folder];
+
     pub fn title(self) -> &'static str {
         match self {
             NewKind::Scene => "New scene",
             NewKind::Component => "New component in Rust",
+            NewKind::Table => "New table of data",
             NewKind::Code => "New Rust file",
             NewKind::Folder => "New folder",
         }
@@ -41,6 +47,7 @@ impl NewKind {
         match self {
             NewKind::Scene => Icon::Layers,
             NewKind::Component => Icon::Braces,
+            NewKind::Table => Icon::Table,
             NewKind::Code => Icon::FileCode,
             NewKind::Folder => Icon::NewFolder,
         }
@@ -71,6 +78,13 @@ pub enum Dialog {
         is_new: bool,
     },
     Export,
+    /// A large area is painted.
+    Painting(Painting),
+    /// What a map of another program held that was not taken over.
+    Imported {
+        title: String,
+        notes: Vec<String>,
+    },
 }
 
 /// Only the last one is shown. The others wait below it.
@@ -96,6 +110,15 @@ impl Dialogs {
         self.open.is_empty() && !self.are_covered
     }
 
+    /// What the last map did not hand over, if that is shown.
+    #[cfg(test)]
+    pub fn notes(&self) -> Option<&[String]> {
+        self.open.iter().rev().find_map(|dialog| match dialog {
+            Dialog::Imported { notes, .. } => Some(notes.as_slice()),
+            _ => None,
+        })
+    }
+
     pub fn has_rescue(&self) -> bool {
         self.open.iter().any(|dialog| matches!(dialog, Dialog::Rescue(_)))
     }
@@ -118,7 +141,7 @@ impl NewFile {
         // The game only finds each kind in its own folder.
         let home = match kind {
             NewKind::Scene => SCENES,
-            NewKind::Component | NewKind::Code => "src",
+            NewKind::Component | NewKind::Table | NewKind::Code => "src",
             NewKind::Folder => "",
         };
         let is_home = folder == home || is_inside(&folder, home);
@@ -233,6 +256,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
         Dialog::Shortcuts { is_new } => shortcuts::show(ui, &workspace.commands, is_new)
             .then_some(Dialog::Shortcuts { is_new: false }),
         Dialog::Export => export::show(workspace, ui).then_some(Dialog::Export),
+        Dialog::Painting(work) => painting::show_behind(workspace, ui, work).map(Dialog::Painting),
+        Dialog::Imported { title, notes } => {
+            tell_notes(ui, &title, &notes).then_some(Dialog::Imported { title, notes })
+        }
     };
     if let Some(dialog) = dialog {
         // Something else may have opened above it meanwhile.
@@ -243,7 +270,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
 
 fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) -> Option<Dialog> {
     let mut names = Vec::new();
-    names.extend(rescue.unsaved.scene.as_ref().map(|_| "the scene".to_owned()));
+    names.extend(rescue.unsaved.scene.as_ref().map(|_| "scenes and data".to_owned()));
     names.extend(rescue.unsaved.code.iter().map(|(name, _)| name.clone()));
     let since = rescue.since.map_or(String::new(), |time| format!(" {}", time_since(time)));
     let text = format!(
@@ -298,6 +325,25 @@ fn ask_about_upgrade(workspace: &mut Workspace, ui: &mut Ui, upgrade: Upgrade) -
         Some(_) => {}
     }
     None
+}
+
+/// More notes than this would not fit on a small window.
+const MOST_NOTES: usize = 12;
+
+/// Returns whether it stays open.
+fn tell_notes(ui: &mut Ui, title: &str, notes: &[String]) -> bool {
+    let mut shown: Vec<String> =
+        notes.iter().take(MOST_NOTES).map(|note| format!("- {note}")).collect();
+    if notes.len() > MOST_NOTES {
+        shown.push(format!("and {} more", notes.len() - MOST_NOTES));
+    }
+    let height = height_for(ui, &shown);
+    dialog(ui, title, [WIDTH, height], |ui, mut area| {
+        for note in &shown {
+            ui.paragraph(&mut area, note, Style::Body, ui.theme.muted);
+        }
+        buttons(ui, area, &["Close"]).is_none()
+    })
 }
 
 /// Returns whether the user wants to open the project anyway, once they answered.
@@ -371,6 +417,7 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
         let hint = match kind {
             NewKind::Scene => "Name, such as cave",
             NewKind::Component => "Name, such as Lantern Light",
+            NewKind::Table => "Name of many things, such as Weapons",
             NewKind::Code => "Name, such as Helpers",
             NewKind::Folder => "Name, such as pictures",
         };
@@ -397,12 +444,18 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
                 .to_owned(),
             (_, Ok(names)) if !is_empty(&new.name) => {
                 let path = join(&new.folder, &format!("{}.rs", names.table));
-                let content =
-                    if kind == NewKind::Component { " with your own data and rules" } else { "" };
+                let content = match kind {
+                    NewKind::Component => " with your own data and rules",
+                    NewKind::Table => ", where each field of the struct is a column",
+                    _ => "",
+                };
                 format!("Writes {path}{content}.")
             }
             (NewKind::Component, _) => {
                 "A component is data that objects can have, with rules that change it.".to_owned()
+            }
+            (NewKind::Table, _) => {
+                "Rows of the same kind that rules read, such as items with their prices.".to_owned()
             }
             (NewKind::Code, _) => {
                 "For code that several components share. It is not a component itself.".to_owned()
@@ -435,6 +488,9 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
     let made = match kind {
         NewKind::Scene => workspace.new_scene(&new.name, &new.folder).map(drop),
         NewKind::Component => workspace.new_component(&new.name, &new.folder),
+        NewKind::Table => workspace
+            .new_table(&new.name, &new.folder)
+            .map(|table| super::show_row(workspace, &table, "")),
         NewKind::Code => workspace.new_code_file(&new.name, &new.folder),
         NewKind::Folder => workspace.new_folder(&new.name, &new.folder).map(|path| {
             files::reveal(&mut workspace.view.files, &path);
@@ -490,7 +546,7 @@ fn ask_about_deleting(
     let count = |number: usize, one: &str| {
         if number == 1 { format!("1 {one}") } else { format!("{number} {one}s") }
     };
-    let Deletion { path, files, components, objects, uses, .. } = &deletion;
+    let Deletion { path, files, components, tables, objects, uses, .. } = &deletion;
     let Deletion { is_of_scenes, with_copies, leading_there, can_undo, .. } = &deletion;
     let mut effects = Vec::new();
     if !components.is_empty() {
@@ -500,6 +556,10 @@ fn ask_about_deleting(
             1..4 => format!("removes it from {}", objects.join(", ")),
             many => format!("removes it from {many} objects"),
         });
+    }
+    for (table, rows) in tables {
+        let rows = count(*rows, "row");
+        effects.push(format!("takes the table {} away, with {rows}", title(table)));
     }
     let left = [
         (&deletion.without_picture, "picture"),

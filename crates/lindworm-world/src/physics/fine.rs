@@ -13,6 +13,7 @@ pub struct Fine(i64);
 impl Fine {
     pub const ZERO: Fine = Fine(0);
     pub const ONE: Fine = Fine(1 << 32);
+    pub const MAX: Fine = Fine(i64::MAX);
     /// How many radians a full turn has.
     pub const TURN: Fine = Fine(26_986_075_409);
 
@@ -20,10 +21,19 @@ impl Fine {
         Fine((numerator << 32) / denominator)
     }
 
+    /// In steps of 1/2^32.
+    pub const fn raw(self) -> i64 {
+        self.0
+    }
+
+    pub const fn from_raw(raw: i64) -> Fine {
+        Fine(raw)
+    }
+
     /// The closest `Fx`.
     pub fn to_fx(self) -> Fx {
-        let raw = self.0.saturating_add(1 << 15) >> 16;
-        Fx::from_raw(raw.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+        // It always fits, because both cover the same numbers.
+        Fx::from_raw(self.0.saturating_add(1 << 15) >> 16)
     }
 
     /// The next whole number below, or the closest one that fits.
@@ -44,6 +54,13 @@ impl Fine {
     pub const fn over(self, other: Fine) -> Fine {
         if other.0 == 0 {
             return Fine::ZERO;
+        }
+        // Small numbers fit in 64 bits, where dividing costs much less. The result is the same.
+        if self.0 >> 31 == 0 || self.0 >> 31 == -1 {
+            let quotient = (self.0 << 32).checked_div(other.0);
+            if let Some(quotient) = quotient {
+                return Fine(quotient);
+            }
         }
         narrow(((self.0 as i128) << 32) / other.0 as i128)
     }
@@ -81,7 +98,7 @@ const fn narrow(raw: i128) -> Fine {
 
 impl From<Fx> for Fine {
     fn from(value: Fx) -> Fine {
-        Fine(i64::from(value.raw()) << 16)
+        Fine(value.raw() << 16)
     }
 }
 
@@ -159,6 +176,11 @@ impl Fine2 {
         coarse + coarse.left() * Fine(i64::from(rest)).times(Fine::TURN)
     }
 
+    /// The larger part for both.
+    pub fn widened(self) -> Fine2 {
+        Fine2::new(self.x.max(self.y), self.x.max(self.y))
+    }
+
     /// With the signs of another one.
     pub fn signed_as(self, other: Fine2) -> Fine2 {
         let signed = |value: Fine, sign: Fine| if sign < Fine::ZERO { -value } else { value };
@@ -184,7 +206,13 @@ impl Fine2 {
     }
 
     pub fn length(self) -> Fine {
-        narrow(self.square().isqrt() as i128)
+        let square = self.square();
+        // The same number, and much faster for what is shorter than a unit.
+        let root = match u64::try_from(square) {
+            Ok(square) => u128::from(square.isqrt()),
+            Err(_) => square.isqrt(),
+        };
+        narrow(root as i128)
     }
 
     /// The square of the length, with 64 bits after the point.

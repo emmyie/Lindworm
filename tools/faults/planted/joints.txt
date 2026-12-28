@@ -1,0 +1,73 @@
+# Ropes, and the motors, limits and breaking of hinges and rails.
+
+=== a-rope-pushes-as-well-as-pulls
+A slack piece of a rope holds its ends apart like a stick
+test: -p lindworm-world --test ropes a_rope_only_pulls
+@ crates/lindworm-world/src/physics/chain.rs
+<<<
+            pieces.iter().map(|piece| piece.pull <= Fine::ZERO && piece.stretch < Fine::ZERO),
+---
+            pieces.iter().map(|piece| piece.pull < Fine::ZERO),
+>>>
+@ crates/lindworm-world/src/physics/chain.rs
+<<<
+                if !self.held[at] && piece.pull + change.pulled[at] < Fine::ZERO {
+---
+                if false && !self.held[at] && piece.pull + change.pulled[at] < Fine::ZERO {
+>>>
+@ crates/lindworm-world/src/physics/rope.rs
+<<<
+            *pull = (*pull + pulled).max(Fine::ZERO);
+---
+            *pull += pulled;
+>>>
+
+=== a-torn-rope-tears-again
+A rope that is torn tears at a second place
+test: -p lindworm-world --test ropes a_rope_tears_once_and_nothing_of_it_falls_for_ever
+@ crates/lindworm-world/src/physics/rope.rs
+<<<
+        if !self.torn.is_empty() {
+            return false;
+        }
+---
+>>>
+
+=== a-changed-rope-wakes-nothing
+A rope that rules changed does not wake what hangs on it
+test: -p lindworm-world --test ropes what_hangs_still_sleeps_and_wakes_when_the_rope_changes
+@ crates/lindworm-world/src/physics/world.rs
+<<<
+        rope.hash_into(&mut hasher);
+---
+>>>
+
+=== a-motor-is-as-strong-as-it-has-to-be
+The force of a motor has no limit
+test: -p lindworm-world --test joints a_motor_lifts_what_its_force_says
+@ crates/lindworm-world/src/physics/joint.rs
+<<<
+        let push = (motor.push + change).clamp(-motor.most, motor.most);
+---
+        let push = motor.push + change;
+>>>
+
+=== only-the-low-end-of-a-joint-stops
+A hinge or a rail goes past its highest end
+test: -p lindworm-world --test joints limits_stop_what_falls_and_what_a_motor_turns
+@ crates/lindworm-world/src/physics/joint.rs
+<<<
+        for (end, side) in [(0, Fine::ONE), (1, -Fine::ONE)] {
+---
+        for (end, side) in [(0, Fine::ONE)] {
+>>>
+
+=== a-rail-does-not-break-sideways
+What pulls a rail off its line does not count toward breaking it
+test: -p lindworm-world --test joints a_rail_slides_back_with_a_spring_and_breaks_under_too_much
+@ crates/lindworm-world/src/physics/joint.rs
+<<<
+                push.x.abs() + low + high
+---
+                low + high
+>>>

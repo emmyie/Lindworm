@@ -22,6 +22,10 @@ pub struct Drawing {
     pub by_height: bool,
     /// How far below its middle it stands on the ground.
     pub foot: Fx,
+    /// Draws it also where it is smaller than a pixel on the screen, as large as a pixel, such
+    /// as a unit on a large map that is seen from far up. Everything else that small is left
+    /// out. This goes for everything inside of it too.
+    pub stays_visible: bool,
 }
 
 /// A layer of the background or the foreground, with everything inside of it. It goes by
@@ -78,8 +82,9 @@ impl<'a> Ranking<'a> {
         Ranking { objects, place, drawing, blocks }
     }
 
-    /// `order` is that of the shape, the sprite or whatever it is.
-    pub(crate) fn rank(&self, object: EntityId, order: i32) -> Rank {
+    /// `order` is that of the shape, the sprite or whatever it is. If it is only a part of the
+    /// object that stands somewhere else, `height` says how high in the world.
+    pub(crate) fn rank(&self, object: EntityId, order: i32, height: Option<Fx>) -> Rank {
         let plain = Rank { overlay: None, order, height: None, inner: Vec::new(), object };
         if self.drawing.is_empty() {
             return plain;
@@ -91,7 +96,8 @@ impl<'a> Ranking<'a> {
                 // From here on, all of it is one thing, which has the order of its own look.
                 rank.inner.insert(0, (rank.order, rank.height));
                 rank.order = self.own_order(id);
-                rank.height = Some((Reverse(self.ground(id, drawing.foot)), id));
+                let height = height.filter(|_| id == object);
+                rank.height = Some((Reverse(self.ground(id, drawing.foot, height)), id));
             }
             rank.order = rank.order.saturating_add(drawing.order);
         }
@@ -111,9 +117,10 @@ impl<'a> Ranking<'a> {
     }
 
     /// How high up in the world something stands. Its foot does not turn with it.
-    fn ground(&self, id: EntityId, foot: Fx) -> Fx {
+    fn ground(&self, id: EntityId, foot: Fx, height: Option<Fx>) -> Fx {
         let place = self.objects.place(self.place, id);
-        place.position.y.saturating_sub(foot.saturating_mul(place.scale.y.max(-Fx::MAX).abs()))
+        let height = height.unwrap_or(place.position.y);
+        height.saturating_sub(foot.saturating_mul(place.scale.y.max(-Fx::MAX).abs()))
     }
 }
 
@@ -182,9 +189,9 @@ pub(crate) fn backdrop_around(blocks: &Blocks, id: EntityId, center: Vec2) -> Op
 
 /// How far something came in this many ticks. If it repeats, whole rounds are left out.
 fn drifted(drift: Fx, ticks: u32, repeat: Fx) -> Fx {
-    let way = i64::from(drift.raw()) * i64::from(ticks) / i64::from(TICKS_PER_SECOND);
-    let way = if repeat > Fx::ZERO { way % i64::from(repeat.raw()) } else { way };
-    Fx::from_raw(way.clamp(Fx::MIN.raw().into(), Fx::MAX.raw().into()) as i32)
+    let way = i128::from(drift.raw()) * i128::from(ticks) / i128::from(TICKS_PER_SECOND);
+    let way = if repeat > Fx::ZERO { way % i128::from(repeat.raw()) } else { way };
+    Fx::saturating_from_raw(way.clamp(i64::MIN.into(), i64::MAX.into()) as i64)
 }
 
 /// Runs at the end of every tick. In a pause, only those in menus go on.

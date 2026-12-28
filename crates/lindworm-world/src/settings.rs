@@ -8,9 +8,13 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, StateHash, StateHasher, hash_fields};
 
 use crate::field::short;
+use crate::game_settings::is_code;
 use crate::rebuild::Rebuild;
 use crate::text::{escape, unescape};
 use crate::{GameSettings, Saved};
+
+/// In front of the language that was chosen.
+const LANGUAGE: &str = "language";
 
 /// What the player chose in the menu of a game. Rules show it and change it, and an
 /// exported game remembers it. The window and the mouse follow at once.
@@ -69,6 +73,10 @@ pub struct Settings {
     pub low_latency: bool,
     /// Like [`fps_cap`](Settings::fps_cap), but only while another window is in front.
     pub background_fps_cap: i32,
+    /// The code of the language that all texts are shown in, such as `nl`. Empty for a player
+    /// who has not chosen one: then an exported game begins with the language of the computer,
+    /// and the editor with that of the game.
+    pub language: String,
     own: Vec<Own>,
 }
 
@@ -90,6 +98,7 @@ impl Rebuild for Settings {
             whole_pixels,
             low_latency,
             background_fps_cap,
+            language,
             own,
         } = self;
         Settings {
@@ -108,6 +117,7 @@ impl Rebuild for Settings {
             whole_pixels: *whole_pixels,
             low_latency: *low_latency,
             background_fps_cap: *background_fps_cap,
+            language: language.clone(),
             own: own.clone(),
         }
     }
@@ -131,6 +141,7 @@ impl StateHash for Settings {
             whole_pixels,
             low_latency,
             background_fps_cap,
+            language,
             own,
         } = self;
         full_screen.hash_into(hasher);
@@ -166,6 +177,11 @@ impl StateHash for Settings {
         later("whole_pixels", Fx::int((*whole_pixels).into()), Fx::ZERO);
         later("low_latency", Fx::int((*low_latency).into()), Fx::ZERO);
         later("background_fps_cap", Fx::int(*background_fps_cap), Fx::ZERO);
+        // And this after it.
+        if !language.is_empty() {
+            "language".as_bytes().hash_into(hasher);
+            language.hash_into(hasher);
+        }
     }
 }
 
@@ -194,6 +210,7 @@ impl Default for Settings {
             whole_pixels: false,
             low_latency: false,
             background_fps_cap: 0,
+            language: String::new(),
             own: Vec::new(),
         }
     }
@@ -291,7 +308,8 @@ pub struct Chosen {
 
 impl Chosen {
     /// The words that its lines start with.
-    pub const WORDS: [&'static str; 4] = ["volume", "setting", "own_setting", Saved::WORD];
+    pub const WORDS: [&'static str; 5] =
+        ["volume", "setting", "own_setting", LANGUAGE, Saved::WORD];
 
     /// What a player of this game starts with.
     pub fn first(game: &GameSettings) -> Chosen {
@@ -325,7 +343,9 @@ impl Chosen {
         let line = |(word, name, value): (&str, &str, Fx)| {
             format!("{word} {} {}", short(&value, Fx::parse), escape(name))
         };
-        all.map(line).chain(self.saved.lines()).collect()
+        let language = Some(&self.settings.language).filter(|language| !language.is_empty());
+        let language = language.map(|language| format!("{LANGUAGE} {language}"));
+        all.map(line).chain(language).chain(self.saved.lines()).collect()
     }
 
     /// Takes over one of the [`lines`](Chosen::lines), on top of what the game
@@ -333,6 +353,10 @@ impl Chosen {
     pub fn read(&mut self, line: &str) -> Option<()> {
         if let Some(rest) = line.strip_prefix(Saved::WORD).and_then(|rest| rest.strip_prefix(' ')) {
             return self.saved.read(rest);
+        }
+        if let Some(code) = line.strip_prefix(LANGUAGE).and_then(|rest| rest.strip_prefix(' ')) {
+            self.settings.language = Some(code).filter(|code| is_code(code))?.to_owned();
+            return Some(());
         }
         let mut words = line.splitn(3, ' ');
         let (word, value) = (words.next()?, Fx::parse(words.next()?)?);
@@ -371,6 +395,7 @@ mod tests {
             whole_pixels: true,
             low_latency: true,
             background_fps_cap: 10,
+            language: "nl".to_owned(),
             ..Settings::default()
         };
         settings.set("shake", fx!(0.2));

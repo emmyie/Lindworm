@@ -20,6 +20,23 @@ impl Area {
         (self.from.x..=self.to.x).contains(&at.x) && (self.from.y..=self.to.y).contains(&at.y)
     }
 
+    /// A box around all of these places, or nothing if there are none.
+    pub fn around(places: impl IntoIterator<Item = Vec2>) -> Option<Area> {
+        let mut places = places.into_iter();
+        let first = places.next()?;
+        let one = Area { from: first, to: first };
+        Some(places.fold(one, |area, at| Area {
+            from: Vec2::new(area.from.x.min(at.x), area.from.y.min(at.y)),
+            to: Vec2::new(area.to.x.max(at.x), area.to.y.max(at.y)),
+        }))
+    }
+
+    /// Whether they have any place in common, also if it is only at their edges.
+    pub fn meets(&self, other: &Area) -> bool {
+        let both = self.and(other);
+        both.from.x <= both.to.x && both.from.y <= both.to.y
+    }
+
     /// The same with this much more on every side.
     pub fn wider(&self, by: Fx) -> Area {
         let by = Vec2::new(by, by);
@@ -66,6 +83,12 @@ impl<'a> Showing<'a> {
     fn around(&self, id: EntityId) -> impl Iterator<Item = (EntityId, EntityId)> {
         let inner = core::iter::once(id).chain(self.objects.parents(id));
         inner.zip(self.objects.parents(id))
+    }
+
+    /// Whether it, or something around it, is drawn however small it is.
+    pub fn stays_visible(&self, id: EntityId) -> bool {
+        let is_on = |id| self.drawing.get(id).is_some_and(|drawing| drawing.stays_visible);
+        is_on(id) || self.objects.parents(id).any(is_on)
     }
 
     /// Whether it is on a page that is not shown, or inside of something hidden.

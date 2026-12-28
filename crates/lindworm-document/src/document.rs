@@ -1,8 +1,12 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use lindworm_world::{MAIN, Scene, SceneObject};
 
-use crate::Change;
+use crate::change::Sets;
+use crate::patch::Patch;
+use crate::places::Places;
+use crate::{Change, words};
 
 /// All scenes of a game, and every step that led to them. One of them is open, and
 /// most of the functions are about that one.
@@ -15,6 +19,9 @@ pub struct Document {
     redo: Vec<Step>,
     revision: u64,
     last_revision: u64,
+    /// What the code says. See [`Document::know_words_of_code`].
+    words_of_code: HashSet<String>,
+    places: RefCell<Places>,
 }
 
 /// What each object is in. It answers for many objects at once without a search for
@@ -30,17 +37,18 @@ impl Nesting {
     }
 }
 
-/// What makes the objects of a scene the same as in another one.
-fn replace_objects(name: &str, old: &Scene, new: &Scene) -> Option<Change> {
-    if old.objects == new.objects {
-        return None;
+/// What makes a scene the same as another one of the same name.
+fn replace_scene(name: &str, old: &Scene, new: &Scene) -> Option<Change> {
+    let mut changes = Vec::new();
+    if old.objects != new.objects {
+        let gone = old.objects.iter().map(|object| object.id).collect();
+        let new = new.objects.iter().cloned().enumerate().collect();
+        changes.extend([Change::Remove(gone), Change::Insert(new)]);
     }
-    let gone = old.objects.iter().map(|object| object.id).collect();
-    let new = new.objects.iter().cloned().enumerate().collect();
-    Some(Change::In {
-        scene: name.to_owned(),
-        changes: vec![Change::Remove(gone), Change::Insert(new)],
-    })
+    if old.regions != new.regions {
+        changes.push(Change::SetRegions(new.regions));
+    }
+    (!changes.is_empty()).then(|| Change::In { scene: name.to_owned(), changes })
 }
 
 /// What the user sees as one edit. It is in the list for undo or in the one for
@@ -49,13 +57,29 @@ fn replace_objects(name: &str, old: &Scene, new: &Scene) -> Option<Change> {
 struct Step {
     name: String,
     /// What to apply to cross over, each with the scene that was open.
-    changes: Vec<(String, Change)>,
+    changes: Vec<(String, Kept)>,
     /// While it can be undone, the revision before the step, and while it can be
     /// redone, the one after it.
     revision: u64,
     gesture: Option<u64>,
     tag: Option<u64>,
 }
+
+/// A change in a step.
+enum Kept {
+    Change(Change),
+    /// A long value that goes back to what differs from what it is when the step is crossed,
+    /// which takes far less room than all of it.
+    Long {
+        object: u32,
+        component: String,
+        field: String,
+        patch: Patch,
+    },
+}
+
+/// Values that are longer are kept as what differs.
+const LONG: usize = 1 << 16;
 
 /// The step that undo or redo would take.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,20 +99,34 @@ impl Document {
             redo: Vec::new(),
             revision: 0,
             last_revision: 0,
+            words_of_code: HashSet::new(),
+            places: RefCell::default(),
         }
     }
 
-    /// The scene that is open. The settings of the game, the actions and the sheets are only
-    /// in [`Document::all`].
+    /// The scene that is open. The settings of the game, the actions, the sheets and the tables
+    /// are only in [`Document::all`].
     pub fn scene(&self) -> &Scene {
         self.get(&self.open).unwrap_or(&self.all)
     }
 
     /// The open scene as if it were the main one, to show what is in it.
     pub fn alone(&self) -> Scene {
-        let Scene { game, chosen, actions, sheets, others, .. } = self.all.clone();
-        let objects = self.scene().objects.clone();
-        Scene { game, chosen, actions, sheets, objects, others, ..Scene::default() }
+        let all = &self.all;
+        Scene {
+            game: all.game.clone(),
+            chosen: all.chosen.clone(),
+            actions: all.actions.clone(),
+            sheets: all.sheets.clone(),
+            tables: all.tables.clone(),
+            languages: all.languages.clone(),
+            objects: self.scene().objects.clone(),
+            others: all.others.clone(),
+            // The editor has all of a level, and shows it as one that is whole.
+            level: None,
+            regions: 0,
+            land: None,
+        }
     }
 
     /// The main scene, with the settings of the game, the actions, the sheets and the other
@@ -105,6 +143,13 @@ impl Document {
     pub fn scenes(&self) -> impl Iterator<Item = (&str, &Scene)> {
         let others = self.all.others.iter().map(|(name, scene)| (name.as_str(), scene));
         std::iter::once((MAIN, &self.all)).chain(others)
+    }
+
+    /// The object with this id in the open scene.
+    pub fn object(&self, id: u32) -> Option<&SceneObject> {
+        let scene = self.scene();
+        let place = self.places.borrow_mut().of(&self.open, scene, id)?;
+        scene.objects.get(place)
     }
 
     /// The name of the scene that is open.
@@ -127,14 +172,20 @@ impl Document {
         self.revision
     }
 
+    /// Tells what the code says to the player. A translation of that stays when an object
+    /// says something else.
+    pub fn know_words_of_code(&mut self, words: HashSet<String>) {
+        self.words_of_code = words;
+    }
+
     /// Makes changes that are undone together. `name` says what they do, such as
     /// "Move 3 objects". Returns whether anything changed.
     pub fn apply(&mut self, name: &str, changes: impl IntoIterator<Item = Change>) -> bool {
         self.apply_step(name, changes, None)
     }
 
-    /// Puts other scenes, sheets, actions and settings of the game in place of all these, as
-    /// one step.
+    /// Puts other scenes, sheets, tables, actions and settings of the game in place of all
+    /// these, as one step.
     pub fn replace(&mut self, name: &str, all: Scene) -> bool {
         let old = &self.all;
         let mut changes =
@@ -146,13 +197,25 @@ impl Document {
             let picture = sheet.picture.clone();
             changes.push(Change::SetSheet { picture, sheet: Some(sheet.clone()) });
         }
+        for table in old.tables.iter().filter(|table| all.table(&table.name).is_none()) {
+            changes.push(Change::SetTable { name: table.name.clone(), table: None });
+        }
+        for table in &all.tables {
+            changes.push(Change::SetTable { name: table.name.clone(), table: Some(table.clone()) });
+        }
+        let gone = old.languages.iter().filter(|old| all.language(&old.code).is_none());
+        let gone = gone.map(|old| (old.code.clone(), None));
+        let new = all.languages.iter().map(|new| (new.code.clone(), Some(new.clone())));
+        for (code, language) in gone.chain(new) {
+            changes.push(Change::SetLanguage { code, language });
+        }
         for (gone, _) in old.others.iter().filter(|(name, _)| all.other(name).is_none()) {
             changes.push(Change::RemoveScene { name: gone.clone() });
         }
-        changes.extend(replace_objects(MAIN, old, &all));
+        changes.extend(replace_scene(MAIN, old, &all));
         for (name, new) in all.others {
             match old.other(&name) {
-                Some(old) => changes.extend(replace_objects(&name, old, &new)),
+                Some(old) => changes.extend(replace_scene(&name, old, &new)),
                 None => changes.push(Change::AddScene { name, scene: Box::new(new) }),
             }
         }
@@ -200,9 +263,21 @@ impl Document {
         changes: impl IntoIterator<Item = Change>,
         gesture: Option<u64>,
     ) -> bool {
+        // Nothing is added to the last step any more.
+        let goes_on = gesture.is_some() && self.undo.last().is_some_and(|l| l.gesture == gesture);
+        if !goes_on && let Some(mut last) = self.undo.pop() {
+            self.shorten(&mut last);
+            self.undo.push(last);
+        }
         let mut inverse = Vec::new();
+        let mut changed = Vec::new();
         for change in changes {
             let change = self.fit_to_copy(change);
+            let scene = self.open.clone();
+            words::changed_by(&self.all, &scene, &change, self.places.get_mut(), &mut changed);
+            inverse.extend(self.make(&scene, change).map(|change| (scene, change)));
+        }
+        for change in words::carry(&self.all, &changed, &self.words_of_code) {
             let scene = self.open.clone();
             inverse.extend(self.make(&scene, change).map(|change| (scene, change)));
         }
@@ -217,14 +292,25 @@ impl Document {
         match self.undo.last_mut() {
             Some(last) if gesture.is_some() && last.gesture == gesture => {
                 name.clone_into(&mut last.name);
-                inverse.retain(|new| {
-                    !last.changes.iter().any(|old| old.0 == new.0 && old.1.sets_the_same(&new.1))
+                // What was set before in this step keeps its older way back.
+                let known: HashSet<(&str, Sets)> = (last.changes.iter())
+                    .filter_map(|(scene, kept)| match kept {
+                        Kept::Change(change) => Some((scene.as_str(), change.sets()?)),
+                        Kept::Long { .. } => None,
+                    })
+                    .collect();
+                inverse.retain(|(scene, new)| {
+                    new.sets().is_none_or(|sets| !known.contains(&(scene.as_str(), sets)))
                 });
-                last.changes.splice(0..0, inverse);
+                let inverse = inverse.into_iter().map(|(scene, new)| (scene, Kept::Change(new)));
+                last.changes.splice(0..0, inverse.collect::<Vec<_>>());
             }
             _ => self.undo.push(Step {
                 name: name.to_owned(),
-                changes: inverse,
+                changes: inverse
+                    .into_iter()
+                    .map(|(scene, change)| (scene, Kept::Change(change)))
+                    .collect(),
                 revision: before,
                 gesture,
                 tag: None,
@@ -236,7 +322,7 @@ impl Document {
     /// Makes one change. If the open scene gets another name or goes away, another
     /// one is open afterwards. Returns what undoes it.
     fn make(&mut self, scene: &str, change: Change) -> Option<Change> {
-        let inverse = change.apply(&mut self.all, scene)?;
+        let inverse = change.apply(&mut self.all, scene, self.places.get_mut())?;
         match &inverse {
             Change::RenameScene { name, new } if *new == self.open => self.open.clone_from(name),
             Change::AddScene { name, .. } if *name == self.open => MAIN.clone_into(&mut self.open),
@@ -273,21 +359,85 @@ impl Document {
 
     fn cross(&mut self, step: Step) -> (Step, String) {
         let mut changes = Vec::new();
-        for (scene, change) in step.changes {
+        for (scene, kept) in step.changes {
+            let Some(change) = self.change_of(&scene, kept) else { continue };
             changes.extend(self.make(&scene, change).map(|change| (scene, change)));
         }
         changes.reverse();
         self.show_changed(&changes);
         let revision = std::mem::replace(&mut self.revision, step.revision);
-        // A gesture is over once it was undone.
+        let changes = changes.into_iter().map(|(scene, change)| (scene, Kept::Change(change)));
         let name = step.name.clone();
-        (Step { name: step.name, changes, revision, gesture: None, tag: step.tag }, name)
+        let mut crossed = Step {
+            name: step.name,
+            changes: changes.collect(),
+            revision,
+            // A gesture is over once it was undone.
+            gesture: None,
+            tag: step.tag,
+        };
+        self.shorten(&mut crossed);
+        (crossed, name)
+    }
+
+    fn change_of(&self, scene: &str, kept: Kept) -> Option<Change> {
+        match kept {
+            Kept::Change(change) => Some(change),
+            Kept::Long { object, component, field, patch } => {
+                let now = self.value(scene, object, &component, &field)?;
+                let value = Some(patch.apply(now));
+                Some(Change::SetField { object, component, field, value })
+            }
+        }
+    }
+
+    /// The text of a field, as it is now.
+    fn value(&self, scene: &str, object: u32, component: &str, field: &str) -> Option<&str> {
+        let within = self.get(scene)?;
+        let place = self.places.borrow_mut().of(scene, within, object)?;
+        within.objects.get(place)?.part(component)?.field(field)
+    }
+
+    /// Keeps the long values of a step to which nothing is added as what differs from now.
+    fn shorten(&self, step: &mut Step) {
+        step.gesture = None;
+        let long: Vec<usize> = (step.changes.iter().enumerate())
+            .filter_map(|(at, (_, kept))| match kept {
+                Kept::Change(Change::SetField { value: Some(old), .. }) if old.len() > LONG => {
+                    Some(at)
+                }
+                _ => None,
+            })
+            .collect();
+        for at in long {
+            let (scene, Kept::Change(change)) = &step.changes[at] else { continue };
+            // With two changes of one field, only one could be worked out from the other.
+            let is_again = |(other, kept): &&(String, Kept)| {
+                other == scene
+                    && matches!(kept, Kept::Change(other) if other.sets() == change.sets())
+            };
+            let Change::SetField { object, component, field, value: Some(old) } = change else {
+                continue;
+            };
+            let Some(now) = self.value(scene, *object, component, field) else { continue };
+            if step.changes.iter().filter(is_again).count() > 1 {
+                continue;
+            }
+            let patch = Patch::new(old, now);
+            if patch.size() < old.len() / 2 {
+                let (object, component, field) = (*object, component.clone(), field.clone());
+                step.changes[at].1 = Kept::Long { object, component, field, patch };
+            }
+        }
     }
 
     /// Opens a scene that was just changed, unless the open one is among them.
     fn show_changed(&mut self, undone: &[(String, Change)]) {
         let changed = undone.iter().filter_map(|(scene, change)| match change {
-            Change::SetSheet { .. } | Change::SetGame(_) => None,
+            Change::SetSheet { .. }
+            | Change::SetTable { .. }
+            | Change::SetLanguage { .. }
+            | Change::SetGame(_) => None,
             Change::In { scene, .. } => Some(scene),
             Change::AddScene { name, .. }
             | Change::RemoveScene { name }
@@ -319,8 +469,8 @@ impl Document {
     /// The object around this one. An object whose parent is missing counts as
     /// being on the outside, so that it can always be found.
     pub fn parent(&self, id: u32) -> Option<u32> {
-        let parent = self.scene().get(id)?.parent?;
-        self.scene().get(parent).map(|parent| parent.id)
+        let parent = self.object(id)?.parent?;
+        self.object(parent).map(|parent| parent.id)
     }
 
     /// Whether `id` is `outer`, or somewhere inside of it.
@@ -407,7 +557,7 @@ pub(crate) fn numbered(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lindworm_world::{Clip, Part, Sheet};
+    use lindworm_world::{Clip, DataTable, Language, Part, Sheet};
 
     fn object(id: u32, parent: Option<u32>) -> SceneObject {
         let part = Part { component: "place".to_owned(), fields: Vec::new() };
@@ -466,6 +616,8 @@ mod tests {
             Change::RemovePart { object: 1, component: "place".to_owned() },
             set(1, "position", "1 2"),
             Change::SetSheet { picture: "moth.png".to_owned(), sheet: Some(sheet(4)) },
+            Change::SetTable { name: "moths".to_owned(), table: Some(DataTable::new("")) },
+            Change::SetLanguage { code: "nl".to_owned(), language: Some(Language::new("")) },
         ];
         for change in changes {
             let mut document = document();

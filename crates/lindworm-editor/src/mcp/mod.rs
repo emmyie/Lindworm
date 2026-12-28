@@ -3,11 +3,13 @@
 //! The tools know nothing about single components. The game tells which there
 //! are, so that new ones need no new tool. See `tools`.
 
+mod calls;
 mod edits;
 mod game;
 mod kept;
+mod languages;
 mod look;
-mod overview;
+pub(crate) mod overview;
 mod play;
 mod protocol;
 mod states;
@@ -26,7 +28,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
+use serde_json::Value;
+
 use crate::settings::Settings;
+use calls::Calls;
 use kept::Kept;
 
 /// After this long without a message, the kept game ends. It can take some hundred MB,
@@ -42,15 +47,20 @@ pub struct Home {
     pub recent: fn() -> Vec<PathBuf>,
     /// The game of the last question about a run.
     pub kept: RefCell<Kept>,
+    /// How far the call is that is answered, and whether the AI gave it up.
+    pub calls: Calls,
 }
 
 impl Home {
     fn new(project: Option<&Path>) -> Home {
-        let kept = RefCell::default();
+        let (kept, calls) = (RefCell::default(), Calls::new(tell));
         match project {
             // Whoever names a project does not want another one.
-            Some(project) => Home { folder: project.to_owned(), recent: Vec::new, kept },
-            None => Home { folder: PathBuf::from("."), recent: || Settings::load().recent, kept },
+            Some(project) => Home { folder: project.to_owned(), recent: Vec::new, kept, calls },
+            None => {
+                let recent = || Settings::load().recent;
+                Home { folder: PathBuf::from("."), recent, kept, calls }
+            }
         }
     }
 }
@@ -63,14 +73,27 @@ impl Home {
 pub fn serve(project: Option<&Path>) -> Result<(), String> {
     // On its own thread, so that waiting for the AI can end.
     let (sender, lines) = mpsc::channel();
+    let home = Home::new(project);
+    let given_up = home.calls.given_up.clone();
     thread::spawn(move || {
         for line in io::stdin().lock().lines() {
+            // While a call is answered, only this thread hears that it was given up.
+            if let Ok(line) = &line {
+                given_up.notice(line);
+            }
             if sender.send(line).is_err() {
                 break;
             }
         }
     });
-    answer_all(&Home::new(project), &lines, io::stdout().lock(), LONGEST_IDLE)
+    answer_all(&home, &lines, io::stdout().lock(), LONGEST_IDLE)
+}
+
+/// Sends a message to the AI that answers no line.
+fn tell(message: &Value) {
+    let mut output = io::stdout().lock();
+    // If the AI is gone, the thread that reads notices.
+    let _ = writeln!(output, "{message}").and_then(|()| output.flush());
 }
 
 /// Answers each line until there are no more.

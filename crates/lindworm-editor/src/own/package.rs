@@ -269,14 +269,29 @@ mod template;
 pub fn pretend(places: &Places, editor: &Path, number: u32, script: &str) {
     let goal = program(&places.build, number);
     fs::create_dir_all(goal.parent().unwrap()).unwrap();
-    fs::write(&goal, format!("#!/bin/sh\n{script}\n")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&goal, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    write_program(&goal, &format!("#!/bin/sh\n{script}\n"));
     let (mark, editor) = (mark(&list(&places.plugins)), stamp(editor).unwrap());
     fs::write(places.build.join(BUILT), format!("{number}\n{mark}\n{editor}\n")).unwrap();
+}
+
+/// A shell writes the file, not this process. Tests run at the same time and start programs,
+/// and each of those would keep a file that is open here open for a moment, which then cannot
+/// be run yet.
+#[cfg(all(test, unix))]
+fn write_program(file: &Path, text: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let script = "cat > \"$1\" && chmod 755 \"$1\"";
+    let mut shell = Command::new("sh");
+    let shell = shell.args(["-c", script, "sh"]).arg(file).stdin(Stdio::piped());
+    let mut shell = shell.spawn().unwrap();
+    shell.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(shell.wait().unwrap().success());
+}
+
+#[cfg(all(test, not(unix)))]
+fn write_program(file: &Path, text: &str) {
+    fs::write(file, text).unwrap();
 }
 
 #[cfg(test)]

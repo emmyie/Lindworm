@@ -1,17 +1,29 @@
-use crate::{Color, Shape, pixel_font as font};
+use std::ops::Range;
+
+use crate::{Color, Shape, TileRun, Tiles, pixel_font as font};
 
 /// A list of shapes for one frame, drawn in the order they are added.
 ///
 /// Positions use world units, with the origin in the middle and `y` up.
+#[derive(PartialEq)]
 pub struct Canvas {
     /// Half the visible width and height in world units.
     pub view_half: [f32; 2],
     /// The world position in the middle of the view. Move it to shake or scroll.
     pub camera: [f32; 2],
+    /// How much of the world one pixel of the screen covers, or 0 if nobody said it. Maps whose
+    /// cells are smaller than a few pixels are drawn as charts then.
+    pub pixel: f32,
+    /// Draws what is smaller than a pixel too, as large as one, as an editor does.
+    pub shows_tiny: bool,
     pub background: Color,
     /// How strongly what glows shines on what is around it, from 0 to 1.
     pub bloom: f32,
     pub shapes: Vec<Shape>,
+    /// The tiles of maps, which the graphics card places itself.
+    pub tiles: Vec<Tiles>,
+    /// Which rows of them are drawn before which shapes, in the order they are drawn.
+    pub runs: Vec<TileRun>,
     /// The corners of all forms from [`Canvas::form`], one after the other.
     pub corners: Vec<[f32; 2]>,
 }
@@ -34,7 +46,57 @@ impl Canvas {
     pub fn new(view_half: [f32; 2]) -> Canvas {
         let (shapes, corners) = (Vec::new(), Vec::new());
         let (camera, background, bloom) = ([0.0; 2], Color::hex(0), 0.0);
-        Canvas { view_half, camera, background, bloom, shapes, corners }
+        let (pixel, shows_tiny) = (0.0, false);
+        let (tiles, runs) = (Vec::new(), Vec::new());
+        Canvas {
+            view_half,
+            camera,
+            pixel,
+            shows_tiny,
+            background,
+            bloom,
+            shapes,
+            tiles,
+            runs,
+            corners,
+        }
+    }
+
+    /// Draws some rows of tiles, which are one of [`Canvas::tiles`], on top of what there is.
+    pub fn tile_rows(&mut self, tiles: usize, rows: Range<u32>) {
+        if rows.is_empty() {
+            return;
+        }
+        let before = self.shapes.len();
+        match self.runs.last_mut() {
+            // Rows that follow each other are drawn in one go.
+            Some(last) if last.tiles == tiles && last.before == before => {
+                if last.rows.end == rows.start {
+                    last.rows.end = rows.end;
+                    return;
+                }
+                self.runs.push(TileRun { before, tiles, rows });
+            }
+            _ => self.runs.push(TileRun { before, tiles, rows }),
+        }
+    }
+
+    /// Turns all tiles into shapes, each where it is in the order. It looks the same, and is for
+    /// what reads shapes instead of drawing them.
+    pub fn expand_tiles(&mut self) {
+        if self.runs.is_empty() {
+            self.tiles.clear();
+            return;
+        }
+        let shapes = std::mem::take(&mut self.shapes);
+        let mut taken = 0;
+        for run in std::mem::take(&mut self.runs) {
+            self.shapes.extend_from_slice(&shapes[taken..run.before]);
+            taken = run.before;
+            self.tiles[run.tiles].expand(run.rows, &mut self.shapes);
+        }
+        self.shapes.extend_from_slice(&shapes[taken..]);
+        self.tiles.clear();
     }
 
     /// Draws a box as a form with straight sides that goes around these corners, in one

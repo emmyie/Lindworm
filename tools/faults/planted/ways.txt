@@ -1,0 +1,87 @@
+# Ways around walls, and how those who walk them get past each other.
+
+=== a-changed-wall-leaves-the-ways-beside-it-as-they-were
+A wall at the edge of a chunk does not change the gates of the chunk beside it
+test: -p lindworm-world --test ways a_changed_wall_changes_the_ways_as_if_they_were_new
+@ crates/lindworm-world/src/ways/graph.rs
+<<<
+                stale.extend(sides(hex).iter().map(|side| added(*key, *side)));
+---
+                let _ = (&mut stale, key);
+>>>
+
+=== a-wide-walker-squeezes-through-a-narrow-door
+The number of cells that a walker needs is rounded down
+test: -p lindworm-world --test ways a_wide_walker_takes_the_wide_door
+@ crates/lindworm-world/src/ways/mod.rs
+<<<
+    let cells = wide.saturating_mul(-Fx::ONE).saturating_div(narrowest).floor().saturating_neg();
+---
+    let cells = wide.saturating_div(narrowest).floor();
+>>>
+
+=== a-way-over-cells-ignores-what-they-cost
+The cheapest way over cells counts each step the same
+test: -p lindworm-world --test ways a_way_over_cells_takes_the_cheapest_ground
+@ crates/lindworm-world/src/tiles/reach.rs
+<<<
+            let far = far + u64::from(price.max(1));
+            if take(&mut known, next, far, cell) {
+                open.push(Reverse((far + left(next), far, next)));
+---
+            let _ = price;
+            let far = far + 1;
+            if take(&mut known, next, far, cell) {
+                open.push(Reverse((far + left(next), far, next)));
+>>>
+
+=== two-walkers-who-are-held-up-push-each-other-alike
+Nobody goes first, so walkers wedge each other in a narrow gap
+test: -p lindworm-world --test ways walkers_do_not_wedge_each_other_in_a_narrow_gap
+@ crates/lindworm-world/src/ways/pathfinder.rs
+<<<
+        let is_contest = mover.is_held_up() || other.is_held_up();
+---
+        let is_contest = false && (mover.is_held_up() || other.is_held_up());
+>>>
+
+=== one-who-stands-never-makes-way
+Someone who stands in a gap does not step aside for one who is held up
+test: -p lindworm-world --test ways one_who_stands_in_a_gap_makes_way
+@ crates/lindworm-world/src/ways/pathfinder.rs
+<<<
+        if own == Others::Shoves || stands && !other.is_held_up() {
+---
+        if own == Others::Shoves || stands {
+>>>
+
+=== a-push-to-the-body-of-a-walker-is-gone-at-once
+A walker goes on from how fast it wanted to be, and not from how fast its body is
+test: -p lindworm-world --test ways a_push_to_the_body_of_a_walker_wears_off
+@ crates/lindworm-world/src/ways/pathfinder.rs
+<<<
+    let from = if mover.has_body { mover.velocity } else { walk.pace };
+---
+    let from = walk.pace;
+>>>
+
+=== walkers-that-pass-still-bump-into-each-other
+Physics stops walkers that walk through others
+test: -p lindworm-world --test ways walkers_that_pass_walk_through_each_other
+@ crates/lindworm-world/src/physics/pairs.rs
+<<<
+        let is_solid = self.is_solid(parts, hung) && !self.world.pass(objects);
+---
+        let _ = objects;
+        let is_solid = self.is_solid(parts, hung);
+>>>
+
+=== jiggling-counts-as-progress
+One that is pressed against another one is never held up, since every bit closer counts
+test: -p lindworm-world --test ways one_who_stands_in_a_gap_makes_way
+@ crates/lindworm-world/src/ways/pathfinder.rs
+<<<
+    } else if far < walk.best.saturating_sub(gain) {
+---
+    } else if far < walk.best {
+>>>

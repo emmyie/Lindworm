@@ -53,6 +53,7 @@
 //! check_independent(&recording).unwrap();
 //! ```
 
+use lindworm_run::RunFile;
 pub use lindworm_run::peers::{GuessError, check_wrong_guesses};
 use lindworm_run::step_or_crash;
 pub use lindworm_run::{
@@ -60,7 +61,13 @@ pub use lindworm_run::{
     check_rollback, check_stored_hashes, compare, explore, hashes_to_store, play, shorten,
 };
 pub use lindworm_world::RandomPlayer;
-use lindworm_world::{Actions, Issue, MAIN, Pad, Pads, Project, RunFile, Scene, Sim, Tick};
+use lindworm_world::{Actions, Issue, MAIN, Pad, Pads, Project, Scene, Sim, Tick, split};
+
+/// Whether a level that is loaded in regions has what belongs into them in its scene.
+fn is_in_one_piece(all: &Scene) -> bool {
+    let in_regions = all.others.iter().filter(|(_, level)| level.regions > 0);
+    in_regions.map(|(_, level)| split(all, level)).any(|(_, regions)| !regions.is_empty())
+}
 
 /// Reads a run from a [`RunFile`]. `actions` are those that the game has now, because its
 /// rules ask for these.
@@ -75,13 +82,48 @@ pub fn kept_run<W: Project>(text: &str, actions: &Actions) -> Result<Recording<W
         let problem = describe(issue, &run.scenes);
         return Err(format!("the scenes of the run do not fit the code. {problem}"));
     }
-    let mut recording = Recording::new(run.seed, &run.scenes);
+    // The editor keeps each level in one piece. A run that was written by hand may not.
+    let scenes = if is_in_one_piece(&run.scenes) {
+        run.scenes.clone().in_regions()
+    } else {
+        crate::with_land(run.scenes.clone())?
+    };
+    let mut recording = Recording::new(run.seed, &scenes);
     run.pads.iter().for_each(|pads| recording.push(pads));
     Ok(recording)
 }
 
+/// What the game cannot use in its scenes and tables, one line each. The editor shows the
+/// same next to what they are about.
+pub fn problems<W: Project>(scenes: &Scene) -> Vec<String> {
+    let issues = lindworm_world::check::<W>(scenes);
+    issues.iter().map(|issue| describe(issue, scenes)).collect()
+}
+
+/// Prints [`problems`], so that a wrong field does not stay silent.
+fn warn<W: Project>(scenes: &Scene) {
+    for problem in problems::<W>(scenes) {
+        eprintln!("{problem}");
+    }
+}
+
+/// The same, for a game that `cargo run` started. A game that was exported stays quiet.
+#[doc(hidden)]
+pub fn warn_in_cargo<W: Project>(scenes: &Scene) {
+    if std::env::var_os("CARGO_MANIFEST_DIR").is_some() {
+        warn::<W>(scenes);
+    }
+}
+
 /// Such as `cave: Guard.walker.speed: it has no such field`.
 fn describe(issue: &Issue, all: &Scene) -> String {
+    if let Some([table, row]) = &issue.row {
+        // A problem with all of a table or of a row names no more than that.
+        let place = [table, row, &issue.field];
+        let place: Vec<&str> =
+            place.into_iter().map(String::as_str).filter(|part| !part.is_empty()).collect();
+        return format!("{}: {}", place.join(", "), issue.problem);
+    }
     let scene = if issue.scene.is_empty() { Some(all) } else { all.other(&issue.scene) };
     let object = scene.and_then(|scene| scene.get(issue.object));
     let name = object.map_or("", |object| &object.name);
@@ -138,8 +180,10 @@ pub struct Trial<W> {
 }
 
 impl<W: Project> Trial<W> {
-    /// A game before its first tick, like that of [`Sim::new`](crate::Sim::new).
+    /// A game before its first tick, like that of [`Sim::new`](crate::Sim::new). What it
+    /// cannot use in the scenes is printed.
     pub fn new(seed: u64, scenes: &Scene) -> Trial<W> {
+        warn::<W>(scenes);
         Trial { world: W::new(seed, scenes), tick: 0 }
     }
 

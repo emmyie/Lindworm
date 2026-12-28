@@ -1,11 +1,13 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
 use lindworm_world::{
     Cells, FontFile, Fx, Layers, MAIN, Path, Points, SceneObject, SoundFile, is_clip_name,
+    list_item, split_list,
 };
 
 use super::tree::{object_icon, went_far};
@@ -50,6 +52,40 @@ pub struct InspectorState {
     pub counted: CountedMap,
     /// How far down each component was drawn the last time.
     tops: HashMap<String, f32>,
+    compared: RefCell<Compared>,
+}
+
+/// Which fields have the same value in all selected objects, and which any of them sets itself.
+/// Going through many objects takes long, so that it is only done again once the scene or the
+/// selection changes.
+#[derive(Default)]
+struct Compared {
+    /// The revision of the document, the scene that is open and the selection.
+    of: (u64, String, Vec<u32>),
+    /// By component, field and default.
+    found: HashMap<[String; 3], [bool; 2]>,
+}
+
+impl Compared {
+    /// Whether all have the same value, and whether any sets it.
+    fn of_field(&mut self, workspace: &Workspace, component: &str, field: &FieldInfo) -> [bool; 2] {
+        let (revision, scene) = (workspace.document.revision(), workspace.document.name());
+        if (self.of.0, &*self.of.1, &self.of.2) != (revision, scene, &workspace.selection) {
+            self.of = (revision, scene.to_owned(), workspace.selection.clone());
+            self.found.clear();
+        }
+        let key = [component, &field.name, &field.default].map(str::to_owned);
+        *self.found.entry(key).or_insert_with(|| compare(workspace, component, field))
+    }
+}
+
+fn compare(workspace: &Workspace, component: &str, field: &FieldInfo) -> [bool; 2] {
+    let mut own = workspace.selected().filter_map(|object| object.part(component));
+    let is_set = own.any(|part| part.field(&field.name).is_some());
+    let mut objects = workspace.selected_whole();
+    let Some(first) = objects.next() else { return [false, is_set] };
+    let value = value_of(&first, component, field);
+    [objects.all(|object| value_of(&object, component, field) == value), is_set]
 }
 
 /// How many tiles the map that was shown last has, so that a large one is not read in
@@ -578,20 +614,27 @@ enum Remedy {
 fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static str)> {
     let object = workspace.first_whole()?;
     let has = |name| object.part(name).is_some();
-    // A sound that is everywhere the same does not need to be anywhere.
-    let needs_place = component != "sound" || workspace.reach_of(object.id).is_some();
+    let needs_place = match component {
+        // A sound that is everywhere the same does not need to be anywhere.
+        "sound" => workspace.reach_of(object.id).is_some(),
+        // Only what keeps the world around it awake has to be somewhere.
+        "far" => keeps_awake(&object),
+        _ => true,
+    };
     if component != "place" && needs_place && workspace.is_block(component) && !has("place") {
         return Some((Remedy::Add("place"), "It is nowhere without a Place."));
     }
     if component == "animation" && !has("sprite") {
         return Some((Remedy::Add("sprite"), "It moves the frames of a Sprite."));
     }
-    if component == "hinge" && !has("body") {
+    let is_joint = component == "hinge" || component == "rail";
+    if is_joint && !has("body") {
         return Some((Remedy::Add("body"), "It only holds things that have a Body."));
     }
-    if component == "hinge" && hangs_on_itself(&object) {
+    if is_joint && hangs_on_itself(&object, component) {
         let scene = workspace.document.name().to_owned();
-        let repair = Repair::HangOnBackground { scene, objects: vec![object.id] };
+        let component = component.to_owned();
+        let repair = Repair::HangOnBackground { scene, component, objects: vec![object.id] };
         let remedy = Remedy::Repair("Use the background", repair);
         return Some((remedy, "It hangs on itself, so it holds nothing."));
     }
@@ -603,6 +646,11 @@ fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static s
         return Some((Remedy::Add("collider"), "It falls through everything."));
     }
     None
+}
+
+fn keeps_awake(object: &SceneObject) -> bool {
+    let value = object.part("far").and_then(|part| part.field("keeps_awake"));
+    value.and_then(Fx::parse).is_some_and(|radius| radius > Fx::ZERO)
 }
 
 /// Says why a component has no effect, with a button that helps.
@@ -696,7 +744,7 @@ fn limit_frame(workspace: &Workspace, fields: &mut [FieldInfo]) {
 fn keep_what_the_form_uses(workspace: &Workspace, component: &str, fields: &mut Vec<FieldInfo>) {
     let form = fields.iter().find(|field| field.name == "form");
     // What differs between the selected objects can be anything.
-    let Some(form) = form.and_then(|field| shared_value(workspace, component, field).0) else {
+    let Some(form) = form.and_then(|field| owned_value(workspace, component, field)) else {
         return fields.retain(|field| field.name != "points");
     };
     fields.retain(|field| match field.name.as_str() {
@@ -712,15 +760,15 @@ fn keep_what_the_form_uses(workspace: &Workspace, component: &str, fields: &mut 
 fn keep_what_it_uses(workspace: &Workspace, component: &str, fields: &mut Vec<FieldInfo>) {
     let which = if component == "button" { "does" } else { "sets" };
     let field = fields.iter().find(|field| field.name == which);
-    let Some(chosen) = field.and_then(|field| shared_value(workspace, component, field).0) else {
+    let Some(chosen) = field.and_then(|field| owned_value(workspace, component, field)) else {
         return;
     };
     fields.retain(|field| match field.name.as_str() {
-        "scene" => matches!(chosen.as_str(), "Open" | "OpenLevel"),
+        "scene" => matches!(&*chosen, "Open" | "OpenLevel"),
         "through" => chosen == "OpenLevel",
         "action" | "value_text" if component == "button" => chosen == "ChangeKey",
         "page" => chosen == "ShowPage",
-        "name" => matches!(chosen.as_str(), "Volume" | "Own"),
+        "name" => matches!(&*chosen, "Volume" | "Own"),
         _ => true,
     });
 }
@@ -781,25 +829,27 @@ fn value_of<'a>(object: &'a SceneObject, component: &str, field: &'a FieldInfo) 
     set.unwrap_or(&field.default)
 }
 
+/// The value that all selected objects have, if they have the same.
+fn owned_value(workspace: &Workspace, component: &str, field: &FieldInfo) -> Option<String> {
+    shared_value(workspace, component, field).0.map(Cow::into_owned)
+}
+
 /// The value that all selected objects have, and whether any of them sets it
 /// itself.
-fn shared_value(
-    workspace: &Workspace,
+fn shared_value<'a>(
+    workspace: &'a Workspace,
     component: &str,
-    field: &FieldInfo,
-) -> (Option<String>, bool) {
-    let mut own = workspace.selected().filter_map(|object| object.part(component));
-    let is_set = own.any(|part| part.field(&field.name).is_some());
-    let mut shared = None;
-    for object in workspace.selected_whole() {
-        let value = value_of(&object, component, field);
-        match &shared {
-            None => shared = Some(value.to_owned()),
-            Some(other) if other != value => return (None, is_set),
-            Some(_) => {}
-        }
-    }
-    (shared, is_set)
+    field: &'a FieldInfo,
+) -> (Option<Cow<'a, str>>, bool) {
+    let compared = &workspace.view.inspector.compared;
+    let [is_same, is_set] = compared.borrow_mut().of_field(workspace, component, field);
+    let first = workspace.selected_whole().next().filter(|_| is_same);
+    // The cells of a large map are many megabytes, and are not copied.
+    let value = first.map(|object| match object {
+        Cow::Borrowed(object) => Cow::Borrowed(value_of(object, component, field)),
+        Cow::Owned(object) => Cow::Owned(value_of(&object, component, field).to_owned()),
+    });
+    (value, is_set)
 }
 
 /// What the button says that takes an own value away from the selected objects.
@@ -846,7 +896,15 @@ fn show_field(
 ) {
     // A field above this one may have opened another scene.
     let Some(&first) = workspace.selection.first() else { return };
+    let mut counted = std::mem::take(&mut workspace.view.inspector.counted);
     let (value, is_set) = shared_value(workspace, component, field);
+    // A map is only counted, so that nothing has to be copied.
+    let is_map = field.kind == FieldKind::Tiles;
+    let painted = workspace.view.painting.tiles_while_painting(first);
+    let tiles = value.as_deref().filter(|_| is_map);
+    let tiles = tiles.map(|text| painted.unwrap_or_else(|| counted.count(text)));
+    let value = value.filter(|_| !is_map).map(Cow::into_owned);
+    workspace.view.inspector.counted = counted;
     let hovered = ui.hovers(row);
     let mut row = row.inset(SIDE, 1.5);
     let label = Rect { height: ROW, ..row.cut_left(LABEL_WIDTH) };
@@ -869,6 +927,58 @@ fn show_field(
     let text = value.as_deref().unwrap_or("");
     let step = step(ui, field);
     let edit = match &field.kind {
+        FieldKind::Picture => {
+            if let Some(new) = choose_file(workspace, ui, id, row, Asset::Picture, value.as_deref())
+            {
+                workspace.choose_picture(component, &field.name, &new);
+            }
+            None
+        }
+        FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
+        FieldKind::Object => {
+            let name = &field.name;
+            show_link(workspace, ui, id, row, component, name, value.as_deref()).map(Edit::Text)
+        }
+        FieldKind::Tiles => {
+            show_tiles(ui, row, tiles);
+            None
+        }
+        FieldKind::Points => {
+            show_points(workspace, ui, row, component, value.as_deref());
+            None
+        }
+        FieldKind::Path => {
+            show_path(workspace, ui, row, component, value.as_deref());
+            None
+        }
+        FieldKind::Text if has_lines(workspace, component, field) => {
+            let hint = if value.is_none() { MIXED } else { "" };
+            ui.tip(row, "Enter keeps it. Shift Enter starts a new line.");
+            ui.lines_field(id, row, text, hint).map(Edit::Text)
+        }
+        _ => value_field(workspace, ui, id, row, field, value.as_deref()),
+    };
+    match edit {
+        Some(Edit::Text(form)) if is_form(component, field) => {
+            drawing::change_form(workspace, component, &form);
+        }
+        Some(edit) => change(workspace, component, field, &edit, step),
+        None => {}
+    }
+}
+
+/// A field for a value that means the same without an object. `value` is nothing if the
+/// selected objects differ.
+pub fn value_field(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    field: &FieldInfo,
+    value: Option<&str>,
+) -> Option<Edit> {
+    let text = value.unwrap_or("");
+    match &field.kind {
         FieldKind::Number | FieldKind::Whole | FieldKind::Angle => {
             show_number(ui, id, row, text, field, None).map(Edit::Number)
         }
@@ -883,57 +993,25 @@ fn show_field(
         }
         // What does not fit is kept as it was typed, so that it can be said.
         FieldKind::Color => {
-            let color = value.as_deref().map(read_color);
-            ui.color_field(id, row, color, MIXED).map(|new| match new {
+            ui.color_field(id, row, value.map(read_color), MIXED).map(|new| match new {
                 Ok(new) => Edit::Color(new),
                 Err(typed) => Edit::Text(typed),
             })
         }
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
         FieldKind::Picture => {
-            if let Some(new) = choose_file(workspace, ui, id, row, Asset::Picture, value.as_deref())
-            {
-                workspace.choose_picture(component, &field.name, &new);
-            }
-            None
+            choose_file(workspace, ui, id, row, Asset::Picture, value).map(Edit::Text)
         }
-        FieldKind::Font => choose_font(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Sound => show_sound(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Object => {
-            let name = &field.name;
-            show_link(workspace, ui, id, row, component, name, value.as_deref()).map(Edit::Text)
-        }
-        FieldKind::Scene => choose_scene(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Tiles => {
-            show_tiles(&mut workspace.view.inspector.counted, ui, row, value.as_deref());
-            None
-        }
-        FieldKind::Points => {
-            show_points(workspace, ui, row, component, value.as_deref());
-            None
-        }
-        FieldKind::Path => {
-            show_path(workspace, ui, row, component, value.as_deref());
-            None
-        }
-        FieldKind::Layers => show_layers(workspace, ui, id, row, value.as_deref()),
-        FieldKind::Text if has_lines(workspace, component, field) => {
-            let hint = if value.is_none() { MIXED } else { "" };
-            ui.tip(row, "Enter keeps it. Shift Enter starts a new line.");
-            ui.lines_field(id, row, text, hint).map(Edit::Text)
-        }
-        FieldKind::Text | FieldKind::Hidden => {
+        FieldKind::Font => choose_font(workspace, ui, id, row, value).map(Edit::Text),
+        FieldKind::Sound => show_sound(workspace, ui, id, row, value).map(Edit::Text),
+        FieldKind::Scene => choose_scene(workspace, ui, id, row, value).map(Edit::Text),
+        FieldKind::Row(table) => choose_row(workspace, ui, id, row, table, value).map(Edit::Text),
+        FieldKind::List(inner) => show_list(workspace, ui, id, row, inner, value),
+        FieldKind::Layers => show_layers(workspace, ui, id, row, value),
+        _ => {
             let hint = if value.is_none() { MIXED } else { "" };
             ui.text_field(id, row, text, hint).map(Edit::Text)
         }
-    };
-    match edit {
-        Some(Edit::Text(form)) if is_form(component, field) => {
-            drawing::change_form(workspace, component, &form);
-        }
-        Some(edit) => change(workspace, component, field, &edit, step),
-        None => {}
     }
 }
 
@@ -969,6 +1047,52 @@ fn show_layers(
     }
     let name = known.iter().nth(ui.menu(list, row, &entries)?)?;
     Some(Edit::Layer(name.clone(), !own.has(name)))
+}
+
+/// Values with commas between them, which can be typed. If they are names of something that is
+/// known, they can also be chosen.
+fn show_list(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    id: Id,
+    mut row: Rect,
+    inner: &FieldKind,
+    value: Option<&str>,
+) -> Option<Edit> {
+    let known = names_to_choose(workspace, inner);
+    let list = id.with("list");
+    if let Some((_, tip)) = &known
+        && ui.icon_button(row.cut_right(24.0), Icon::ChevronDown, tip, false)
+    {
+        ui.open(list);
+    }
+    let hint = if value.is_none() { MIXED } else { "" };
+    ui.tip(row, "Several, with commas between them. Text with a comma goes into \"quotes\".");
+    let typed = ui.text_field(id, row, value.unwrap_or_default(), hint).map(Edit::Text);
+    let Some((names, _)) = known.filter(|_| ui.is_open(list)) else { return typed };
+    let own = split_list(value.unwrap_or_default()).unwrap_or_default();
+    let entries: Vec<Entry> =
+        names.iter().map(|name| checked(own.contains(name), name.as_str())).collect();
+    let name = names.get(ui.menu(list, row, &entries)?)?;
+    Some(Edit::Item(name.clone(), !own.contains(name)))
+}
+
+/// The names that there are for fields of this kind, and what the button for them says.
+fn names_to_choose(workspace: &Workspace, kind: &FieldKind) -> Option<(Vec<String>, String)> {
+    let asset = Asset::ALL.into_iter().find(|asset| asset.field() == *kind);
+    match kind {
+        FieldKind::Choice(names) => Some((names.clone(), "What there is to choose".to_owned())),
+        FieldKind::Scene => {
+            let others = workspace.document.all().others.iter();
+            Some((others.map(|(name, _)| name.clone()).collect(), "Scenes of this game".to_owned()))
+        }
+        FieldKind::Row(table) => {
+            let rows = workspace.table(table).map_or(&[][..], |table| &table.rows);
+            let names = rows.iter().map(|row| row.name.clone()).collect();
+            Some((names, format!("Rows of {}", title(table))))
+        }
+        _ => asset.map(|asset| (workspace.assets(asset), format!("{}s", title(asset.word())))),
+    }
 }
 
 /// How many corners a free form has, and what can be done with them. They are moved in
@@ -1041,8 +1165,8 @@ fn show_path(
 }
 
 /// How many tiles a map has. They are painted in the scene.
-fn show_tiles(counted: &mut CountedMap, ui: &mut Ui, row: Rect, value: Option<&str>) {
-    let count = value.map(|text| counted.count(text));
+/// `count` is how many tiles there are, or nothing if the selected maps differ.
+fn show_tiles(ui: &mut Ui, row: Rect, count: Option<usize>) {
     let text = match count {
         None => MIXED.to_owned(),
         Some(0) => "No tiles yet".to_owned(),
@@ -1067,11 +1191,11 @@ fn change(workspace: &mut Workspace, component: &str, field: &FieldInfo, edit: &
         };
         values.push((id, new));
     }
+    if component == "rope" && field.name == "to" {
+        return workspace.tie_ropes(values);
+    }
     // Everything up to the next click is undone at once.
-    let gesture = match edit {
-        Edit::Text(_) | Edit::Layer(..) => None,
-        _ => Some(workspace.view.gesture),
-    };
+    let gesture = edit.is_a_drag().then_some(workspace.view.gesture);
     workspace.set_fields(component, &field.name, values, gesture);
 }
 
@@ -1079,20 +1203,27 @@ fn change(workspace: &mut Workspace, component: &str, field: &FieldInfo, edit: &
 const MIXED: &str = "\u{2013}";
 
 /// How the user changed a field.
-enum Edit {
+pub enum Edit {
     Text(String),
     /// What was picked, which has no opacity of its own.
     Color(Color),
     /// Whether this layer is one of those that are named.
     Layer(String, bool),
+    /// The same for a list.
+    Item(String, bool),
     Number(NumberEdit),
     /// Only `x` or only `y` of a vector.
     Axis(usize, NumberEdit),
 }
 
 impl Edit {
+    /// Whether it may be one of many until the mouse button is let go.
+    pub fn is_a_drag(&self) -> bool {
+        !matches!(self, Edit::Text(_) | Edit::Layer(..) | Edit::Item(..))
+    }
+
     /// The new value for an object that has the value `old`.
-    fn apply(&self, old: &str, field: &FieldInfo, step: f32) -> String {
+    pub fn apply(&self, old: &str, field: &FieldInfo, step: f32) -> String {
         match self {
             Edit::Text(new) => new.clone(),
             Edit::Color(new) => write_color(*new, read_color(old)),
@@ -1101,6 +1232,12 @@ impl Edit {
                 let old = Layers::from(old);
                 let others: Vec<&str> = old.iter().filter(|other| other != name).collect();
                 others.join(", ")
+            }
+            Edit::Item(name, is_added) => {
+                let mut items = split_list(old).unwrap_or_default();
+                items.retain(|other| other != name);
+                items.extend(is_added.then(|| name.clone()));
+                items.iter().map(|item| list_item(item)).collect::<Vec<_>>().join(", ")
             }
             Edit::Number(edit) => new_number(edit, old, field, step),
             Edit::Axis(axis, edit) => {
@@ -1120,7 +1257,8 @@ fn new_number(edit: &NumberEdit, old: &str, field: &FieldInfo, step: f32) -> Str
     match (edit, field.range) {
         (NumberEdit::Typed(typed), _) => typed.trim().replace(',', "."),
         (NumberEdit::Steps(steps), _) => {
-            decimal(old.parse().unwrap_or(0.0) + *steps as f32 * step, digits)
+            let old: f64 = old.parse().unwrap_or(0.0);
+            decimal(old + f64::from(*steps) * exact(step), digits)
         }
         (NumberEdit::Part(part), Some([low, high])) => {
             let exact = low + part * (high - low);
@@ -1130,13 +1268,18 @@ fn new_number(edit: &NumberEdit, old: &str, field: &FieldInfo, step: f32) -> Str
     }
 }
 
+/// A step as it is meant. An `f32` holds 0.1 with an error that shows in large numbers.
+fn exact(step: f32) -> f64 {
+    (f64::from(step) * 10_000.0).round() / 10_000.0
+}
+
 /// The field for a value of the first selected object.
 pub fn field_id(object: u32, component: &str, field: &str) -> Id {
     Id::new(("field", object, component, field))
 }
 
 /// How much one step of a drag changes a number.
-fn step(ui: &Ui, field: &FieldInfo) -> f32 {
+pub fn step(ui: &Ui, field: &FieldInfo) -> f32 {
     let step = match (&field.kind, field.range) {
         (FieldKind::Whole | FieldKind::Angle, _) => 1.0,
         (_, Some([low, high])) => ((high - low) / 100.0).max(0.001),
@@ -1427,13 +1570,57 @@ fn choose_scene(
     None
 }
 
+/// A field for the name of a row of a table. `text` is nothing if the selected objects differ.
+fn choose_row(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    table: &str,
+    text: Option<&str>,
+) -> Option<String> {
+    let shown = match text {
+        None => MIXED,
+        Some("") => "None",
+        Some(name) => name,
+    };
+    drop_down(ui, id, row, shown, Some(Icon::Table));
+    let chosen_row = text.filter(|text| !text.is_empty());
+    let is_there = |name: &str| workspace.table(table).is_some_and(|it| it.row(name).is_some());
+    if let Some(missing) = chosen_row.filter(|name| !is_there(name)) {
+        ui.tip(row, &format!("{} has no row called {missing}", title(table)));
+    }
+    if !ui.is_open(id) {
+        return None;
+    }
+    let rows = workspace.table(table).map_or(&[][..], |table| &table.rows);
+    let names = std::iter::once("").chain(rows.iter().map(|row| row.name.as_str()));
+    let names: Vec<String> = names.map(str::to_owned).collect();
+    let entry = |name: &String| {
+        checked(Some(name.as_str()) == text, if name.is_empty() { "None" } else { name })
+    };
+    let mut entries: Vec<Entry> = names.iter().map(entry).collect();
+    entries.push(Entry {
+        icon: Some(Icon::Table),
+        text: format!("Show it in {}", title(table)),
+        separate: true,
+        ..Entry::default()
+    });
+    let chosen = ui.menu(id, row, &entries)?;
+    if chosen < names.len() {
+        return Some(names[chosen].clone());
+    }
+    super::show_row(workspace, table, chosen_row.unwrap_or_default());
+    None
+}
+
 /// An entry of a menu to choose from, with a mark if it is the current one.
 fn checked(is_current: bool, text: impl Into<String>) -> Entry {
     Entry { icon: is_current.then_some(Icon::Check), text: text.into(), ..Entry::default() }
 }
 
 /// A field that opens a menu.
-fn drop_down(ui: &mut Ui, id: Id, row: Rect, text: &str, icon: Option<Icon>) {
+pub fn drop_down(ui: &mut Ui, id: Id, row: Rect, text: &str, icon: Option<Icon>) {
     let hovered = ui.hovers(row);
     ui.round(row, if hovered { ui.theme.raised } else { ui.theme.field });
     let mut inside = row.inset(8.0, 0.0);
@@ -1493,9 +1680,11 @@ fn show_link(
             if filter.is_empty() && ui.entry(rest.cut_top(ROW), &none, value == Some("")) {
                 chosen = Some(String::new());
             }
+            // Nothing can hang on itself.
+            let is_joint = matches!(component, "hinge" | "rail" | "rope");
+            let selected: HashSet<u32> = workspace.selection.iter().copied().collect();
             for object in &workspace.document.scene().objects {
-                // Nothing can hang on itself.
-                let is_useless = component == "hinge" && workspace.selection.contains(&object.id);
+                let is_useless = is_joint && selected.contains(&object.id);
                 if !is_useless && object.name.to_lowercase().contains(&filter) {
                     let entry = Entry {
                         icon: Some(object_icon(workspace, Some(object)).0),
@@ -1657,7 +1846,7 @@ fn show_value(
 
 /// A number with fewer digits. They would only flicker while the game runs.
 fn short(number: &str, digits: usize) -> String {
-    number.parse().map_or(number.to_owned(), |number| decimal(number, digits))
+    number.parse().map_or(number.to_owned(), |number: f64| decimal(number, digits))
 }
 
 fn link_name(workspace: &Workspace, scene: &str, text: &str) -> String {
@@ -1680,6 +1869,7 @@ mod tests {
 
     use super::*;
     use crate::project::{Builder, Folder};
+    use crate::trial::Bench;
 
     fn field(kind: FieldKind, range: Option<[f32; 2]>) -> FieldInfo {
         let (name, doc, default) = Default::default();
@@ -1697,8 +1887,9 @@ mod tests {
             ("\n0 0 1*3 x", 0),
             ("\n0 0 1*3\n1 0 2*3", 4),
             ("\n0 0 1 .*9", 1),
-            ("\n99999 0 1", 0),
-            ("\n0 0 1*70000", 0),
+            ("\n500000000 0 1", 0),
+            ("\n0 0 1*70000", 70_000),
+            ("\n0 0 1*3000000000", 0),
         ];
         for (text, tiles) in texts {
             assert_eq!(counted.count(text), tiles, "{text}");
@@ -1733,6 +1924,28 @@ mod tests {
         };
         assert_eq!(new(true), ["enemy", "enemy", "enemy, wall"]);
         assert_eq!(new(false), ["", "", "wall"]);
+    }
+
+    /// The comparison of all selected objects is remembered, which must not outlive a change.
+    #[test]
+    fn what_several_objects_share_follows_the_scene_and_the_selection() {
+        let mut bench = Bench::empty("shared", "Shared");
+        let workspace = &mut bench.workspace;
+        let ids = [0, 1].map(|_| {
+            let shape = crate::actions::part("shape", &[("color", "ff0000")]);
+            workspace.add_object("Box", None, [0.0; 2], vec![shape])
+        });
+        workspace.selection = ids.to_vec();
+        let color = FieldInfo { name: "color".to_owned(), ..field(FieldKind::Color, None) };
+        let shared = |workspace: &Workspace| owned_value(workspace, "shape", &color);
+        assert_eq!(shared(workspace).as_deref(), Some("ff0000"));
+        workspace.set_fields("shape", "color", vec![(ids[1], "00ff00".to_owned())], None);
+        assert_eq!(shared(workspace), None);
+        workspace.selection = vec![ids[1]];
+        assert_eq!(shared(workspace).as_deref(), Some("00ff00"));
+        workspace.undo().unwrap();
+        workspace.selection = ids.to_vec();
+        assert_eq!(shared(workspace).as_deref(), Some("ff0000"));
     }
 
     /// The opacity of a copy can be the one that its scene gives it.
@@ -1806,9 +2019,8 @@ object 00000001 Pane
     /// Dragging is the only way to put components in another order.
     #[test]
     fn a_dragged_component_reaches_every_place() {
-        let root = std::env::temp_dir().join(format!("lindworm-order-{}", std::process::id()));
-        Folder::create(&root, "Order").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut bench = crate::trial::Bench::empty("dragged", "Dragged");
+        let workspace = &mut bench.workspace;
         workspace.add_object("Thing", None, [0.0; 2], Vec::new());
         workspace.add_component("shape");
         workspace.add_component("body");
@@ -1826,11 +2038,10 @@ object 00000001 Pane
             workspace.view.inspector.is_dragging = true;
             ui.input.mouse = [0.0, line];
             let content = Rect::new(0.0, 0.0, 280.0, 300.0);
-            drag_component(&mut workspace, &mut ui, &shared, &tops, content, 300.0);
-            assert_eq!(components(&workspace).0, expected, "{moved} to {line}");
+            drag_component(workspace, &mut ui, &shared, &tops, content, 300.0);
+            assert_eq!(components(workspace).0, expected, "{moved} to {line}");
             workspace.undo();
         }
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1852,6 +2063,19 @@ object 00000001 Pane
         assert_eq!(drag_at(100.0), 0.0, "away from the edges");
         assert_eq!(drag_at(199.0), 800.0);
         assert_eq!(drag_at(1.0), 0.0);
+    }
+
+    #[test]
+    fn far_asks_for_a_place_only_to_keep_the_world_around_it_awake() {
+        let mut bench = Bench::empty("far-hint", "Far hint");
+        let workspace = &mut bench.workspace;
+        let id = workspace.add_object("Rules", None, [0.0; 2], Vec::new());
+        workspace.remove_component("place");
+        workspace.add_component("far");
+        assert!(missing(workspace, "far").is_none());
+        workspace.set_fields("far", "keeps_awake", vec![(id, "8".to_owned())], None);
+        let hint = missing(workspace, "far").map(|(_, hint)| hint);
+        assert_eq!(hint, Some("It is nowhere without a Place."));
     }
 
     #[test]

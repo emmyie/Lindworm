@@ -40,13 +40,15 @@ These types can be fields:
 | `Vec2` | `x` and `y` |
 | `Angle` | Degrees |
 | `Color` | A color |
-| `String` | Text |
+| `String` | Text that a player can read, and that can be [translated](translations.md). With `#[name]` before the field, only for your rules, such as the name of a door. |
 | `Option<EntityId>` | Another object, picked from a list |
 | `Timer` | A number of seconds, for something that [takes a while](#wait-for-a-while) |
 | `SceneFile` | A [scene](objects.md#scenes), picked from a list |
 | An enum with `#[derive(Choice, Default)]` | A list to choose from |
+| `RowOf<Weapon>` | A row of a [table of data](tables.md), picked from a list |
+| `Vec<…>` of numbers, texts, enums or rows | [Several of them](tables.md#what-a-column-can-be), with commas between them |
 
-A `#[hidden]` field can also be a list of these, such as `Vec<EntityId>`. Without `#[default(…)]`, numbers start at 0 and switches are off.
+A `#[hidden]` field can also be a list of anything else here, such as `Vec<EntityId>`. Without `#[default(…)]`, numbers start at 0 and switches are off.
 
 If you rename a field, the scenes still have their values under the old name. **Problems** lists it once for all of them. Click **Move the values** and choose the new field, and every object in every scene keeps its value. Fields where none of the values fit are not offered.
 
@@ -75,6 +77,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | In the world | What it is |
 |---|---|
 | `world.place`, `world.shape`, `world.rain`, … | A table for each component, built-in ones and yours |
+| `world.weapons["bow"]` | A row of a [table of data](tables.md#read-a-table-in-a-rule) of yours. It never changes while the game runs. |
 | `world.objects` | All objects, with their names |
 | `world.keys` | What the [player does](input.md) |
 | `world.pressed_button()` | The name of the [button](interface.md#react-to-a-button) that is pressed in this tick, or `None` |
@@ -83,11 +86,14 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.keys.of(2)` | What only [player 2](players.md) does |
 | `world.touches` | What [touched what](physics.md#touches) in the last physics |
 | `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
-| `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
+| `world.is_resting(id)` | Whether an object [rests, far from the players](objects.md#far-from-the-players) |
+| `world.passed(id)` | How many ticks went by since rules last saw it: 1, or more after a rest |
+| `world.think_together(ids, …)` | Lets many objects [decide at once](#think-about-many-things-at-once), on all cores |
+| `world.sounds` | Plays [sounds and music](sound.md#from-a-rule), and says [how they are heard](sound.md#muffled-hall-and-echo) |
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
 | `world.game_settings()` | The [settings of the game](files.md#gamesettings), such as its title and version. They never change while it runs. |
 | `world.saved` | [Progress](#save-progress) that stays when the game is closed |
-| `world.random` | Random numbers |
+| `world.random` | [Random numbers](#do-something-at-random) |
 | `world.log` | Notes for the timeline |
 | `world.debug` | [Lines, circles and values](#see-what-a-rule-is-doing) that only the editor shows |
 | `world.tick` | The number of this tick, starting at 1 |
@@ -113,6 +119,7 @@ A table works like a map from objects to values:
 | `world.rain.remove(id)` | Takes it away |
 | `world.rain.iter()`, `iter_mut()` | All objects with the component, and their values |
 | `world.rain.ids()` | A list of those objects |
+| `world.rain.iter_all()`, `iter_all_mut()`, `ids_all()` | The same, with those that [rest](objects.md#far-from-the-players) |
 
 **Rust complains that `world` is borrowed?** Loop over `ids()`. That list is a copy, so you can change everything inside of the loop.
 
@@ -122,7 +129,7 @@ Rules use `Fx` and not `f32`, because a run has to give the same result on every
 
 - `fx!(0.5)` writes a number down, and `vec2!(1, 0.5)` a vector. `vec2!` takes only numbers that are written out. For everything else, such as a variable, use `Vec2::new(x, y)`.
 - `Fx::int(points)` turns a whole number into one, and `Fx::ratio(1, 3)` makes a fraction.
-- `value.floor()` goes back to a whole number.
+- `value.floor()` goes back to a whole number by rounding down, and `value.round()` to the nearest one.
 - `STEP` is the length of a tick in seconds. Multiply everything that is "per second" by it.
 
 `HashMap`, clocks and files can also make a run come out differently. So can `usize`, if you calculate with it: it is smaller in a browser. Count with `i32` or `u32`, and use `usize` only as the place in a list. In a new project, `cargo clippy` reports all of these, except for files and `usize`. An older one gets that with the `[lints.clippy]` part of `Cargo.toml` and the file `clippy.toml` of [the arena](../../games/arena). [Determinism rules](../DETERMINISM.md) has the full list.
@@ -304,6 +311,8 @@ pub fn talk(world: &mut World) {
 
 In the [arena](../../games/arena), a little robot talks like this. `guide.rs` and the scene `parts/speech` show how its mouth and its voice go with the letters.
 
+If a text has a number in it, write it with `say_with`, as in `text.say_with("Wave {wave}", &[("wave", &wave)])`. Then it can be [translated](translations.md#texts-in-code) as a whole.
+
 A font has a name like a picture: `text.font = "title.ttf".into()`, or `"pixel"` and `"smooth"` for those of the engine.
 
 ### Wait for a while
@@ -377,6 +386,33 @@ pub fn give_it_a_hat(world: &mut World) {
 
 `world.place` is relative to the outer object. `world.objects.place(&world.place, hat)` gives the place in the world.
 
+`world.objects.parents(hat)` gives everything around the hat, from the closest on, and `world.objects.children(basket)` what is directly inside of the basket.
+
+### Rules and things that rest
+
+Things [far from the players](objects.md#far-from-the-players) rest. Loops over `ids()` and `iter()` leave them out. When a rule has to count all of them, it asks for all, or it would think that every star was caught as soon as none is awake:
+
+```rust
+pub fn praise(world: &mut World) {
+    // With those that rest far away.
+    if world.tick % 600 == 0 && world.star.ids_all().is_empty() {
+        world.log.write("All stars are caught");
+    }
+}
+```
+
+Something with **Counts time** rests too, and hears how long it was left alone. This star glows a little more for every second that went by, seen or not:
+
+```rust
+pub fn ripen(world: &mut World) {
+    for id in world.star.ids() {
+        // 1 while somebody is near, and all the missed ticks after a rest.
+        let seconds = Fx::int(world.passed(id) as i32) * STEP;
+        world.shape[id].glow = (world.shape[id].glow + seconds).min(Fx::ONE);
+    }
+}
+```
+
 ### Remove things that are out of sight
 
 ```rust
@@ -424,7 +460,13 @@ A cell of a [map](objects.md#tiles) has a whole number for its column and one fo
 | `world.set_tile(map, cell, 7)` | Puts exactly this tile there |
 | `world.set_tile(map, cell, None)` | Empties the cell |
 | `world.tiles[map].cells.get(cell)` | The tile itself, or `None` |
-| `cell.beside(1, 0)` | The next cell to the right |
+| `cell.beside(1, 0)` | The cell in the next column |
+| `world.cells_beside(map, cell)` | All cells that have a side in common with it: four, or six in a map of [hexagons](editor.md#isometric-maps-and-hexagons) |
+| `world.cell_distance(map, from, to)` | How many steps it is from one cell to another, over the sides of cells and with nothing in the way |
+| `world.cell_route(map, from, to, cost)` | The cheapest [way over the cells](ways.md#turn-based-games-on-a-map), around what cannot be entered |
+| `world.cells_in_reach(map, from, 5, cost)` | Every cell that can be reached with 5 points |
+
+In a map of hexagons, the cells around one have other numbers in every second row or column. So ask with `cells_beside`, and not with `beside`. Then the rule works in every kind of map.
 
 Here, a star breaks the wall that it falls on. It touches the map as a whole, and the tile is a little further on, against `away`:
 
@@ -502,6 +544,7 @@ The systems under `always` run in every tick, also without a pause, and before a
 | `world.settings.particles` | 1 | How many of all [particles](effects.md) are drawn, from 0 for none to 1 for all. Rules never notice. |
 | `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
 | `world.settings.rumble` | 1 | How strongly [controllers shake](input.md#let-the-controller-shake), from 0 for not at all to 1 |
+| `world.settings.language` | empty | The [language](translations.md) that the player chose, such as `nl`. If it is empty, the game speaks that of the computer if it can. |
 | `world.settings.interface_size` | 1 | How large menus and everything else in an [overlay](objects.md#overlay) is, for players who need larger letters |
 
 The first eight can start with other values. Choose them in the [settings of the project](editor.md#settings).
@@ -574,6 +617,31 @@ pub fn twinkle(world: &mut World) {
 }
 ```
 
+### Think about many things at once
+
+A rule does one object after the other, on one core of the processor. If each of many objects has to work something out, such as who is near or what is in the way, `world.think_together` lets them all do it at once, on all cores:
+
+```rust
+pub fn spread_out(world: &mut World) {
+    let stars = world.star.ids();
+    // All of them look at the world as it is now.
+    let ways = world.think_together(stars, |world, id| {
+        let place = world.place[id].position;
+        let near = world.near(place, fx!(1)).into_iter().filter(|other| world.star.has(*other));
+        near.fold(Vec2::ZERO, |way, other| way + place - world.place[other].position)
+    });
+    // Then each of them moves, one after the other.
+    for (id, way) in ways {
+        world.place[id].position += way.normalized_or(Vec2::ZERO) * STEP;
+    }
+}
+```
+
+- The function gets the world only to look at it. It cannot change anything or draw random numbers. Do that when you go through the answers.
+- The answers come in the order of the list, and are the same on every computer, however many cores it has.
+- It pays for thousands of objects, or for a few that each search for long. With 20,000 that each look around, eight cores take about a sixth of the time. For a handful, a loop is as quick.
+- Whatever the function takes from the rule around it has to be moved into it, as in `move |world, id| …`.
+
 ## Find mistakes
 
 - `world.log.write(format!("…"))` leaves a mark on the timeline, together with the tick.
@@ -626,7 +694,7 @@ pub fn collector(world: &World) -> Option<Pad> {
 }
 ```
 
-`world.press` takes the buttons that are down, and the place in the world that the mouse points to. If your game has [actions](input.md), use `world.act(&["jump"], &[("move", way)], place)`: what is held, where each direction points, and the place of the mouse. The run ends when the bot returns `None`.
+`world.press` takes the buttons that are down, and the place in the world that the mouse points to. If your game has [actions](input.md), use `world.act(&["jump"], &[("move", way)], place)`: what is held, where each direction points, and the place of the mouse. It does exactly these actions. A player who presses a key does all actions that are on it, and so does `world.press_keys(&[Key::E, Key::PadA], place)`. The run ends when the bot returns `None`.
 
 List your bots in `main.rs`, after the systems:
 
@@ -660,6 +728,8 @@ checks {
     checks::basket_is_in_sight,
 }
 ```
+
+After them can come a list of the levels whose [land the game makes](endless.md), such as `generate { "island" => land::island }`.
 
 From then on, every run is checked: when you play, when an [AI](ai.md) plays, and in [tests](#tests) with a `Trial`. The game goes on, and the first tick where a check does not hold is listed under **Problems**. Click it to see that tick. A check cannot change the world, and exported games do without them.
 
@@ -712,13 +782,13 @@ mod tests {
 | `sim.step(&[pad])` | Plays one tick with what is pressed. With [several players](players.md#bots-tests-and-ais), it is `sim.step(&pads)`. |
 | `sim.game()` | The [world](#the-world), to look at |
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
-| `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |
+| `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. It prints what it cannot use in the scenes, such as a misspelled field, as `cargo run` does. A scene that the test makes itself has none of the game's actions: `Scene::default().with_actions(lindworm::actions!())` gives them to it. |
 | `broken_check(sim.game())` | The first of your [checks](#checks) that does not hold. A `Trial` asks them after every tick, and fails. |
 | `explore::<World>(seed, &scenes, ticks)` | [Plays with random keys](#find-mistakes-with-random-play), to find what crashes the rules or breaks a check |
 | `shorten::<World>(&run)` | Makes a failing `RunFile` as short as it can |
 | `RandomPlayer::new(seed, &scenes().actions)` | Presses anything. `player.press()` gives the pad for the next tick. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
-| `check_rebuild(&recording, 1)` | Every so many ticks, here on every one, goes on from a copy of the world in which everything that is only kept to save time is worked out anew. It fails if that changes what happens, which is a fault in the engine. |
+| `check_rebuild(&recording, 1)` | Every so many ticks, here on every one, goes on from a copy of the world in which everything that is only kept to save time is worked out anew. It also checks the copies of the world that only take over what changed. It fails if any of that changes what happens, which is a fault in the engine. |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
 | `check_wrong_guesses(&recording, 1..=12)` | Goes ahead with inputs from other ticks, goes back up to 12 ticks, and repeats the right ones, as rollback netcode does |
 | `kept_run::<World>(text, &scenes().actions)` | A recording from [a file](#repeat-a-run-in-a-test) |

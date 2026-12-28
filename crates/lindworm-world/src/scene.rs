@@ -1,4 +1,5 @@
-use alloc::borrow::ToOwned;
+use alloc::borrow::{Cow, ToOwned};
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -7,12 +8,23 @@ use core::fmt::{self, Write};
 use lindworm_sim::{StateHash, StateHasher};
 
 use crate::rebuild::Rebuild;
+use crate::regions::LandRef;
 use crate::text::{escape, unescape};
-use crate::{Actions, Chosen, FieldValue, GameSettings, Kind, Objects, Sheet, game_settings};
+use crate::{
+    Actions, Chosen, DataTable, FieldValue, GameSettings, Kind, Language, Objects, Sheet,
+    game_settings,
+};
 
 const HEADER: &str = "lindworm-scene 1";
+/// The largest side of a region.
+const MOST_SIDE: i32 = 1 << 20;
 /// In front of each of the settings of the game.
 const GAME: &str = "game";
+/// In front of the name of a table of data.
+const TABLE: &str = "table";
+/// In front of the code of a language that the player can choose. The language that was
+/// chosen starts in another way.
+const LANGUAGE: &str = "in_language";
 /// The scene that every game starts with.
 pub const MAIN: &str = "main";
 
@@ -58,6 +70,11 @@ pub struct Scene {
     pub chosen: Chosen,
     /// The pictures that are cut into frames, in the order of their names.
     pub sheets: Vec<Sheet>,
+    /// The tables of data, in the order of their names, which only the main scene has.
+    pub tables: Vec<DataTable>,
+    /// What the game says in other languages, in the order of their codes, which only the
+    /// main scene has.
+    pub languages: Vec<Language>,
     /// Objects that are inside of others can come before or after them.
     pub objects: Vec<SceneObject>,
     /// The other scenes of the game with their names, which only the main scene
@@ -65,6 +82,10 @@ pub struct Scene {
     pub others: Vec<(String, Scene)>,
     /// The level that is open when the game starts, to try a single one.
     pub level: Option<String>,
+    /// For a level that is loaded in regions, their side in units. 0 for one that is whole.
+    pub regions: i32,
+    /// Where the regions of levels come from, which only the main scene has.
+    pub land: Option<LandRef>,
 }
 
 /// The name of a file in the folder `scenes` of the project, without its ending,
@@ -147,12 +168,29 @@ impl Part {
 
 impl Rebuild for Scene {
     fn rebuilt(&self) -> Scene {
-        let Scene { game, actions, chosen, sheets, objects, others, level } = self;
+        let Scene {
+            game,
+            actions,
+            chosen,
+            sheets,
+            tables,
+            languages,
+            objects,
+            others,
+            level,
+            regions,
+            land,
+        } = self;
         Scene {
+            regions: *regions,
+            // It only reads what never changes during a run.
+            land: land.clone(),
             game: game.clone(),
             actions: actions.clone(),
             chosen: chosen.clone(),
             sheets: sheets.iter().map(Sheet::rebuilt).collect(),
+            tables: tables.clone(),
+            languages: languages.clone(),
             objects: objects.clone(),
             others: others.iter().map(|(name, scene)| (name.clone(), scene.rebuilt())).collect(),
             level: level.clone(),
@@ -200,7 +238,8 @@ impl Scene {
     ) -> Result<Scene, String> {
         let read = |name: &str, text: &str| {
             let scene = Scene::parse(text).map_err(|error| format!("{name}.scene: {error}"))?;
-            Ok::<Scene, String>(Scene { objects: scene.objects, ..Scene::default() })
+            let (objects, regions) = (scene.objects, scene.regions);
+            Ok::<Scene, String>(Scene { objects, regions, ..Scene::default() })
         };
         let mut all = read(MAIN, main)?;
         for (name, text) in others.iter().filter(|(name, _)| *name != MAIN) {
@@ -222,6 +261,32 @@ impl Scene {
         let actions = text.map_or(Ok(Actions::default()), Actions::parse);
         let actions = actions.map_err(|error| format!("input.actions: {error}"))?;
         Ok(Scene { actions, ..self })
+    }
+
+    /// The same with the tables of data of a game.
+    ///
+    /// # Errors
+    ///
+    /// If a file is damaged.
+    pub fn with_tables(self, files: &[(&str, &str)]) -> Result<Scene, String> {
+        let read = |(name, text): &(&str, &str)| {
+            DataTable::parse(name, text).map_err(|error| format!("{name}.table: {error}"))
+        };
+        let tables = files.iter().map(read).collect::<Result<_, _>>()?;
+        Ok(Scene { tables, ..self })
+    }
+
+    /// The same with what a game says in other languages.
+    ///
+    /// # Errors
+    ///
+    /// If a file is damaged.
+    pub fn with_languages(self, files: &[(&str, &str)]) -> Result<Scene, String> {
+        let read = |(code, text): &(&str, &str)| {
+            Language::parse(code, text).map_err(|error| format!("{code}.language: {error}"))
+        };
+        let languages = files.iter().map(read).collect::<Result<_, _>>()?;
+        Ok(Scene { languages, ..self })
     }
 
     /// The same with the settings of a game, if it has a file for them.
@@ -252,6 +317,10 @@ impl Scene {
         }
         let mut all = Scene::default();
         let mut section = Section::Objects;
+        // What the last lines of a language were about.
+        let mut text_of_language = None;
+        // Those of the scene that the lines are in.
+        let mut ids = BTreeSet::new();
         for (line, number) in lines.zip(2..) {
             let error = |problem| SceneError { line: number, problem };
             let content = line.trim_start_matches(' ');
@@ -274,6 +343,20 @@ impl Scene {
                 section = Section::Sheet;
                 continue;
             }
+            if indent.is_empty() && word == TABLE {
+                let name = unescape(rest);
+                if name.is_empty() || all.table(&name).is_some() {
+                    return Err(error("expected the name of another table"));
+                }
+                all.tables.push(DataTable::new(&name));
+                section = Section::Table;
+                continue;
+            }
+            if indent.is_empty() && word == LANGUAGE && all.language(rest).is_none() {
+                all.languages.push(Language::new(rest));
+                (section, text_of_language) = (Section::Language, None);
+                continue;
+            }
             if indent.is_empty() && word == GAME {
                 all.game.read_line(rest).map_err(error)?;
                 // What the player chose comes after this, and only says what differs.
@@ -289,6 +372,16 @@ impl Scene {
                 all.level = Some(unescape(rest));
                 continue;
             }
+            if indent.is_empty() && word == "regions" {
+                let side = rest.parse().ok().filter(|side| (1..=MOST_SIDE).contains(side));
+                let side = side.ok_or_else(|| error("expected a side from 1 to 1048576"))?;
+                // It belongs to the scene that the objects before it are in.
+                match all.others.last_mut() {
+                    Some((_, scene)) => scene.regions = side,
+                    None => all.regions = side,
+                }
+                continue;
+            }
             if indent.is_empty() && word == "scene" {
                 let name = unescape(rest);
                 if name.is_empty() || all.other(&name).is_some() {
@@ -296,11 +389,23 @@ impl Scene {
                 }
                 all.others.push((name, Scene::default()));
                 section = Section::Objects;
+                ids.clear();
                 continue;
             }
             let is_sheet = section == Section::Sheet && !indent.is_empty();
             if let Some(sheet) = all.sheets.last_mut().filter(|_| is_sheet) {
                 sheet.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
+                continue;
+            }
+            let is_table = section == Section::Table && !indent.is_empty();
+            if let Some(table) = all.tables.last_mut().filter(|_| is_table) {
+                table.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
+                continue;
+            }
+            let is_language = section == Section::Language && !indent.is_empty();
+            if let Some(language) = all.languages.last_mut().filter(|_| is_language) {
+                let line = line.strip_prefix("  ").unwrap_or(line);
+                language.read_line(line, &mut text_of_language).map_err(error)?;
                 continue;
             }
             // All objects after the name of a scene belong to it.
@@ -313,7 +418,7 @@ impl Scene {
                 let rest = rest.split_once(' ').unwrap_or((rest, ""));
                 let id = parse_id(rest.0).filter(|_| word == "object");
                 let id = id.ok_or_else(|| error("expected `object`, its id and its name"))?;
-                if scene.get(id).is_some() {
+                if !ids.insert(id) {
                     return Err(error("another object already has this id"));
                 }
                 let name = unescape(rest.1);
@@ -367,27 +472,45 @@ impl Scene {
         self.sheets.iter().find(|sheet| sheet.picture == picture)
     }
 
+    pub fn table(&self, name: &str) -> Option<&DataTable> {
+        self.tables.iter().find(|table| table.name == name)
+    }
+
     /// Everything, so that a world can start from it.
     pub fn write(&self) -> String {
+        self.write_as(self.level.as_deref(), &self.chosen)
+    }
+
+    /// The same, but with another level open and other things chosen, without a copy of
+    /// the scene.
+    pub fn write_as(&self, level: Option<&str>, chosen: &Chosen) -> String {
         let mut text = format!("{HEADER}\n");
-        if let Some(level) = &self.level {
+        if let Some(level) = level {
             text.push_str(&format!("\nlevel {}\n", escape(level)));
         }
         for line in self.game.lines() {
             text.push_str(&format!("\n{GAME} {line}\n"));
         }
         text.push_str(&self.actions.write_all());
-        for line in self.chosen.lines(&self.game) {
+        for line in chosen.lines(&self.game) {
             text.push_str(&format!("\n{line}\n"));
         }
         for sheet in &self.sheets {
             text.push_str(&format!("\npicture {}\n", escape(&sheet.picture)));
             sheet.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
         }
-        text.push_str(&self.write_objects()[HEADER.len() + 1..]);
+        for table in &self.tables {
+            text.push_str(&format!("\n{TABLE} {}\n", escape(&table.name)));
+            table.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
+        }
+        for language in &self.languages {
+            text.push_str(&format!("\n{LANGUAGE} {}\n", language.code));
+            language.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
+        }
+        self.append_objects(&mut text);
         for (name, scene) in &self.others {
             text.push_str(&format!("\nscene {}\n", escape(name)));
-            text.push_str(&scene.write_objects()[HEADER.len() + 1..]);
+            scene.append_objects(&mut text);
         }
         text
     }
@@ -396,10 +519,17 @@ impl Scene {
     /// other scenes.
     pub fn write_objects(&self) -> String {
         let mut text = format!("{HEADER}\n");
-        for object in &self.objects {
-            write_object(&mut text, object).expect("writing to a String cannot fail");
-        }
+        self.append_objects(&mut text);
         text
+    }
+
+    fn append_objects(&self, text: &mut String) {
+        if self.regions > 0 {
+            text.push_str(&format!("\nregions {}\n", self.regions));
+        }
+        for object in &self.objects {
+            write_object(text, object).expect("writing to a String cannot fail");
+        }
     }
 }
 
@@ -409,12 +539,16 @@ enum Section {
     Objects,
     /// The last picture.
     Sheet,
+    /// The last table of data.
+    Table,
+    /// The last language.
+    Language,
     Actions,
 }
 
 fn outermost(objects: &[SceneObject]) -> impl Iterator<Item = &SceneObject> {
-    let is_there = |id: u32| objects.iter().any(|object| object.id == id);
-    objects.iter().filter(move |object| !object.parent.is_some_and(is_there))
+    let ids: BTreeSet<u32> = objects.iter().map(|object| object.id).collect();
+    objects.iter().filter(move |object| !object.parent.is_some_and(|id| ids.contains(&id)))
 }
 
 pub(crate) fn top_of(objects: &[SceneObject]) -> Option<&SceneObject> {
@@ -423,7 +557,8 @@ pub(crate) fn top_of(objects: &[SceneObject]) -> Option<&SceneObject> {
 }
 
 /// What is in front of a row of a field.
-const ROW: &str = "      ";
+/// The indent of a row of a scene, in the text of a scene or of a run.
+pub const ROW: &str = "      ";
 
 /// The lines of a value that is written in rows: one that begins with a new line, if
 /// all of it can be read again.
@@ -433,30 +568,42 @@ fn rows(value: &str) -> Option<core::str::Split<'_, char>> {
     rows.clone().all(is_readable).then_some(rows)
 }
 
-fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
+pub(crate) fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
     let SceneObject { id, name, from, parent, parts } = object;
-    writeln!(text, "\nobject {id:08x} {}", escape(name))?;
+    writeln!(text, "\nobject {id:08x} {}", escaped(name))?;
     if let Some(from) = from {
-        writeln!(text, "  from {}", escape(from))?;
+        writeln!(text, "  from {}", escaped(from))?;
     }
     if let Some(parent) = parent {
         writeln!(text, "  in {parent:08x}")?;
     }
+    // A large scene has very many of the lines below, which are put together without the
+    // slower `writeln!`.
     for Part { component, fields } in parts {
-        writeln!(text, "  {component}")?;
+        push_all(text, &["  ", component, "\n"]);
         for (field, value) in fields {
             match rows(value) {
-                None => writeln!(text, "    {field} {}", escape(value))?,
+                None => push_all(text, &["    ", field, " ", &escaped(value), "\n"]),
                 Some(rows) => {
-                    writeln!(text, "    {field}")?;
+                    push_all(text, &["    ", field, "\n"]);
                     for row in rows {
-                        writeln!(text, "{ROW}{}", escape(row))?;
+                        push_all(text, &[ROW, &escaped(row), "\n"]);
                     }
                 }
             }
         }
     }
     Ok(())
+}
+
+fn push_all(text: &mut String, pieces: &[&str]) {
+    pieces.iter().for_each(|piece| text.push_str(piece));
+}
+
+/// Like [`escape`], without a copy of a text that it would not change, as nearly all are.
+fn escaped(text: &str) -> Cow<'_, str> {
+    let changes = text.bytes().any(|byte| matches!(byte, b'\\' | b'\n' | b'\r'));
+    if changes { Cow::Owned(escape(text)) } else { Cow::Borrowed(text) }
 }
 
 fn parse_id(text: &str) -> Option<u32> {

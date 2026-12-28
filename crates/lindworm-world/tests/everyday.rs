@@ -4,8 +4,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Button, Color, Fx, Game, Lifetime, MarkForm, Pad, Place, Project, Scene, Sim, Tick, Vec2, fx,
-    vec2,
+    Actions, Button, Color, Fx, Game, Key, Lifetime, MarkForm, Pad, Place, Project, Scene, Sim,
+    Tick, Vec2, fx, vec2,
 };
 use lindworm_run::{Recording, check_independent, check_rollback};
 
@@ -100,8 +100,12 @@ fn press(sim: &mut Sim<World>, keys: &[Button]) {
 
 /// The same for a world that was changed by hand.
 fn run_a_tick(world: &mut World) {
+    run_a_tick_with(world, Pad::default());
+}
+
+fn run_a_tick_with(world: &mut World, pad: Pad) {
     for system in World::SYSTEMS {
-        (system.run)(world, &Tick { number: world.tick, inputs: &[Pad::default()] });
+        (system.run)(world, &Tick { number: world.tick, inputs: &[pad] });
     }
 }
 
@@ -149,6 +153,44 @@ fn objects_go_when_their_time_is_over() {
 }
 
 #[test]
+fn a_bot_that_presses_a_key_does_all_that_is_on_it() {
+    let text = "lindworm-actions 1
+
+button use
+  E
+  PadX
+
+button menu_press
+  E
+  PadA
+
+direction walk
+  W A S D
+";
+    let actions = Actions::parse(text).unwrap();
+    let (mut world, _) = World::load(1, &Scene { actions, ..Scene::parse(GAME).unwrap() });
+    let mut held = |keys: &[Key]| {
+        let pad = world.press_keys(keys, Vec2::ZERO);
+        run_a_tick_with(&mut world, pad);
+        let [used, chosen] = ["use", "menu_press"].map(|name| world.keys.held(name));
+        (used, chosen, world.keys.direction_of("walk"), world.keys.held(Button::E))
+    };
+    assert_eq!(held(&[Key::E]), (true, true, Vec2::ZERO, true));
+    assert_eq!(held(&[Key::PadA]), (false, true, Vec2::ZERO, false));
+    assert_eq!(held(&[Key::W]), (false, false, vec2!(0, 1), false));
+    assert_eq!(held(&[]), (false, false, Vec2::ZERO, false));
+}
+
+#[test]
+fn a_bot_that_presses_shift_presses_its_left_one() {
+    let actions = Actions::parse("lindworm-actions 1\n\nbutton duck\n  LeftShift\n").unwrap();
+    let (mut world, _) = World::load(1, &Scene { actions, ..Scene::parse(GAME).unwrap() });
+    let pad = world.press_keys(&[Key::Shift], Vec2::ZERO);
+    run_a_tick_with(&mut world, pad);
+    assert!(world.keys.held("duck") && world.keys.held(Button::Shift));
+}
+
+#[test]
 fn a_camera_follows_and_stops_at_the_edge() {
     let mut sim = start();
     for _ in 0..5 {
@@ -167,16 +209,46 @@ fn a_camera_follows_and_stops_at_the_edge() {
 
     let mut world = sim.game().clone();
     let camera = world.camera.ids()[0];
-    let mut look_at = |area: Vec2, center: Vec2| {
+    // The window is 16 by 9 at 0, and else this many units wide for each 1024 of height.
+    let mut look_at = |area: Vec2, center: Vec2, window: u16| {
         (world.camera[camera].area, world.camera[camera].area_center) = (area, center);
         world.camera[camera].delay = Fx::ZERO;
-        run_a_tick(&mut world);
+        run_a_tick_with(&mut world, Pad::default().with_window(window));
         world.picture().center
     };
     let half_view = fx!(5) * Fx::ratio(16, 9);
-    assert_eq!(look_at(vec2!(100, 0), vec2!(10, 0)).x, fx!(60) - half_view);
-    let small = look_at(vec2!(10, 8), vec2!(10, 3));
+    assert_eq!(look_at(vec2!(100, 0), vec2!(10, 0), 0).x, fx!(60) - half_view);
+    let small = look_at(vec2!(10, 8), vec2!(10, 3), 0);
     assert_eq!(small, vec2!(10, 3), "the area is smaller than the view");
+    // Three screens next to each other see 32 by 9, so the camera stops further in.
+    let wide = look_at(vec2!(100, 0), vec2!(10, 0), 3641).x;
+    assert!((wide - (fx!(60) - half_view * fx!(2))).abs() < fx!(0.01), "{wide}");
+    // A window as high as it is wide sees more above and below.
+    let square = look_at(vec2!(0, 100), vec2!(0, -100), 1024).y;
+    assert!((square - (fx!(-50) - half_view)).abs() < fx!(0.01), "{square}");
+}
+
+#[test]
+fn a_rule_can_know_where_a_camera_will_be() {
+    let mut sim = start();
+    press(&mut sim, &[]);
+    let mut world = sim.game().clone();
+    let camera = world.camera.ids()[0];
+    let hero = world.objects.find("Hero").unwrap();
+    world.camera[camera].follow = Some(hero);
+    for step in 1..5 {
+        // A rule of this game walks the hero one further in every tick. It is asked as
+        // after that rule.
+        let at = fx!(3) * Fx::int(step);
+        world.place[hero].position.x = at + Fx::ONE;
+        let ahead = world.next_camera_position(camera);
+        world.place[hero].position.x = at;
+        run_a_tick(&mut world);
+        assert_eq!(world.place[camera].position, ahead, "step {step}");
+    }
+    assert!(world.place[camera].position.x < fx!(12), "it is behind, and on its way");
+    world.camera[camera].follow = None;
+    assert_eq!(world.next_camera_position(camera), world.place[camera].position);
 }
 
 #[test]

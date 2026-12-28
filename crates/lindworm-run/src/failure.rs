@@ -4,8 +4,9 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use lindworm_sim::Sim;
-use lindworm_world::{ActionKind, Actions, Button, Pad, PadBits, Pads, Project, RunFile, Ways};
+use lindworm_world::{ActionKind, Actions, Button, Pad, PadBits, Pads, Project, Ways};
 
+use crate::run_file::RunFile;
 use crate::{message_of, step_or_crash};
 
 /// How much of what was pressed is written out in a message.

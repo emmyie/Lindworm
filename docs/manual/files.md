@@ -10,6 +10,9 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `sounds/` | WAV and OGG files for [sounds and music](sound.md). They become part of exported games too. |
 | `fonts/` | TTF and OTF files for [texts](editor.md#fonts). They become part of exported games too. |
 | `animations/` | How each picture is cut into frames, the names of its animations, and which of its frames are [solid tiles](editor.md#solid-tiles) or belong to a [kind](editor.md#kinds-of-tiles). The editor writes these files, one for each picture that needs it. |
+| `imports/*.import` | What a [map of Tiled or LDtk](editor.md#maps-from-tiled-and-ldtk) said when it was last read, so that reading it again keeps your changes. The editor writes these files. |
+| `tables/*.table` | The rows of your [tables of data](tables.md), one file for each table |
+| `languages/*.language` | What the game says in [other languages](translations.md), one file for each |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
 | `game.settings` | The [settings of the game](#gamesettings), such as its title. There is none if everything is as usual. |
 | `runs/*.run` | [Runs that tests repeat](#runs-that-tests-repeat). Click one to watch it. |
@@ -74,9 +77,46 @@ object 9b1e0c44 Way out
 - `from` makes the object a copy of another scene, here `scenes/portal.scene`. It only lists the values that are its own.
 - Below that are the components, with the values that differ from their defaults.
 - The points of a [free form](editor.md#free-forms) are pairs of x and y with commas between them, such as `points 0 0, 4 0, 4 2.5`. They are counted from the place of the object.
-- A [map](objects.md#tiles) has one line for each row of cells, from top to bottom. It begins with the column and the row of its first cell, and then come the numbers of the tiles. `7*4` stands for four times the same, `.` for an empty cell, `7f` for a mirrored tile, and `7t1` for one that is turned by a quarter.
+- A [map](objects.md#tiles) has one line for each row of cells, from top to bottom. It begins with the column and the row of its first cell, and then come the numbers of the tiles. `7*4` stands for four times the same, `.` for an empty cell, `7f` for a mirrored tile, and `7t1` for one that is turned by a quarter, or by a sixth in a map of hexagons.
 
 Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes, adds or removes a scene file while the editor has the project open, the editor shows that at once, and **Undo** takes it back. Only for a scene that you also changed and did not save, it asks which version to keep when you save.
+
+## Tables
+
+```
+lindworm-table 1
+
+row bow
+  damage 12
+  price 30
+
+row long bow
+  as bow
+  damage 16
+```
+
+Each `row` has a name, and below it are the values that differ from the default. `as` names the row that it [builds on](tables.md#rows-that-build-on-others). The name of the file is that of the table in `main.rs`, which lists all of them between the components and the systems:
+
+```
+tables {
+    weapons: weapons::Weapon,
+}
+```
+
+## Languages
+
+```
+lindworm-language 1
+
+text Play
+  as Speel
+
+text {points} {points|one=star|other=stars}
+  as {points} {points|one=ster|other=sterren}
+  check
+```
+
+`text` is what the game says in its own language, and `as` is the [translation](translations.md). `check` marks one whose text was changed since. The name of the file is the code of the language, such as `nl` or `pt-BR`.
 
 ## input.actions
 
@@ -113,6 +153,7 @@ gravity 0
 | `title` | | The name in the title of the window, on the web page and in the details of a Windows program. Without one, it is made from the name in `Cargo.toml`. |
 | `version` | | The version of your game, in any form |
 | `icon` | | A file in `pictures`. If it has frames, the first one is the icon. |
+| `language` | `en` | The code of the language that you write your game in, for its [translations](translations.md) |
 | `window` | 1280 720 | Width and height of the window when the game starts |
 | `resizable` | `true` | Whether players can change the size of the window with the mouse |
 | `full_screen`, `whole_pixels`, `low_latency` | `false` | Where the [settings of the player](code.md#let-the-player-choose-settings) start |
@@ -121,12 +162,37 @@ gravity 0
 | `smooth_pictures` | `false` | Whether pictures are [smooth](editor.md#pictures) that do not say anything else |
 | `background` | 14161b | The background of every [camera](objects.md#camera) that has no color of its own |
 | `gravity` | 20 | The gravity of every [body](objects.md#body) that has none of its own |
+| `sleeping` | `true` | Whether [bodies that lie still sleep](physics.md#sleeping), which saves a lot of time. Without it none does, whatever its own **Sleeps** says. |
+| `cores` | 0 | The most cores of the processor that the game uses, or 0 for all of them. A run is the same with any number. |
+| `far` | `Runs` | What things do [far from the players](objects.md#far-from-the-players): `Rests`, `RunsSlower` or `Runs`. A new game has `Rests`. |
+| `far_every` | 10 | For `RunsSlower`: every so many ticks |
+| `far_screens` | 2 | How many screens beyond what a camera shows still count as near |
+| `far_objects` | `Stay` | In a level that is loaded in regions: `Stay`, or `Leave`, which puts the objects of far regions away to save memory |
+| `load_ticks` | 30 | After how many ticks a region arrives that a level needs. The disk has that long. |
+| `way_steps` | 50000 | How much searching for [ways](ways.md#how-quick-it-is) one tick may do, or 0 for no limit |
 
 The background and the gravity are for the objects in your scenes. A rule that adds a body itself chooses its gravity itself, and can ask for this one with `world.game_settings().gravity`.
 
+## Regions of a level
+
+A level with a line `regions 128` under its first line is [loaded in regions](objects.md#large-levels-in-regions) of 128 units. What is always there is in its scene file, and each region with something in it has a file of its own, named after its place counted in regions from the origin, such as `scenes/island.regions/3_-2.region`:
+
+```
+lindworm-region 1
+
+map 00000010
+  384 -5 0*128
+
+object 00000100 Chest
+  place
+    position 400 2
+```
+
+After `map` comes the [ID](#scenes) of a map of the level, and then the rows of its tiles in this region. The objects are written as in a scene.
+
 ## Runs that tests repeat
 
-A [test](code.md#repeat-a-run-in-a-test) can play a run from a file. It has its own copy of the scenes, so it stays the same when you change a level.
+A [test](code.md#repeat-a-run-in-a-test) can play a run from a file. It has its own copy of the scenes, so it stays the same when you change a level. The rows of long values, such as the cells of a large map, are packed, so that the file of a large level stays small. They stand as letters between a line such as `packed 8456014` and the line `packed end`, and everything else can still be read and changed.
 
 ```
 lindworm-run 1

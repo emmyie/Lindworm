@@ -4,14 +4,15 @@
 use std::collections::HashSet;
 
 use lindworm_document::{Change, Document};
-use lindworm_link::{number, point, radians};
 use lindworm_world::{EntityId, Pad, SceneObject, Stack};
 
-use super::{Bounds, Sized, Stage, World, placed, set, snap, to_vec, vector};
+use super::{
+    Bounds, Sized, Stage, World, number, placed, point, radians, set, snap, to_vec, vector,
+};
 use crate::outline::At;
 
 /// How far after the last thing in a stack another one is put, so that it is the last.
-const FAR: f32 = 5.0;
+const FAR: f64 = 5.0;
 
 /// The shape of the window in which the scene view shows an interface.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -29,6 +30,8 @@ pub struct Sight {
     pub window: Window,
     /// Objects whose pages are shown. The last one counts most.
     pub wanted: Vec<u32>,
+    /// The middle of the view.
+    pub middle: At,
 }
 
 impl Window {
@@ -125,9 +128,9 @@ impl Stage {
         };
         let places = objects.map(|object| position(object).unwrap_or_default());
         let end = if columns <= 0 {
-            [places.map(|[x, _]| x + FAR).fold(0.0, f32::max), 0.0]
+            [places.map(|[x, _]| x + FAR).fold(0.0, f64::max), 0.0]
         } else {
-            [0.0, places.map(|[_, y]| y - FAR).fold(0.0, f32::min)]
+            [0.0, places.map(|[_, y]| y - FAR).fold(0.0, f64::min)]
         };
         Some(end)
     }
@@ -135,16 +138,20 @@ impl Stage {
     /// What the player sees of the scene, if something in it is made for the screen.
     pub fn screen(&self) -> Option<Bounds> {
         let half = point(self.world.keys.window_half());
-        let height = self.scenery.height / 2.0;
+        let height = f64::from(self.scenery.height) / 2.0;
         let half = half.map(|side| side * height);
-        self.has_overlay().then_some(Bounds { center: self.scenery.center, angle: 0.0, half })
+        self.has_overlay().then_some(Bounds {
+            center: self.scenery.in_world(self.scenery.center),
+            angle: 0.0,
+            half,
+        })
     }
 
     /// What the player should be able to choose, but does not see all of. What is scrolled
     /// away or on another page does not count.
     pub fn beyond_the_screen(&self) -> Vec<u32> {
         // Something that is chosen gets larger, and may touch the edge.
-        const LITTLE: f32 = 0.01;
+        const LITTLE: f64 = 0.01;
         let Some(screen) = self.screen() else { return Vec::new() };
         let World { button, slider, picker, entry, .. } = &self.world;
         let can_be_chosen =
@@ -221,7 +228,7 @@ impl Stage {
         &self,
         document: &Document,
         goals: &[(u32, At)],
-        step: Option<f32>,
+        step: Option<f64>,
     ) -> Vec<Change> {
         let mut changes = Vec::new();
         let mut stacks: Vec<EntityId> = Vec::new();
@@ -265,7 +272,7 @@ impl Stage {
         id: u32,
         goal: At,
         half: Option<At>,
-        step: Option<f32>,
+        step: Option<f64>,
     ) -> Option<Change> {
         let entity = self.entity(id)?;
         let pin = self.world.pin.get(entity)?;
@@ -375,7 +382,7 @@ mod tests {
     use crate::workspace::Workspace;
 
     /// What a drag of these objects changes in the scene.
-    fn drag(workspace: &mut Workspace, goals: &[(u32, At)], step: Option<f32>) {
+    fn drag(workspace: &mut Workspace, goals: &[(u32, At)], step: Option<f64>) {
         let changes = workspace.stage.move_all(&workspace.document, goals, step);
         workspace.document.apply("Move", changes);
         workspace.update_stage();

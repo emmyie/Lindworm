@@ -5,11 +5,15 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lindworm_sound::{Start, Tone};
+use lindworm_sound::{Effects, Start, Tone};
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::{Closure, wasm_bindgen};
-use wasm_bindgen_futures::js_sys::{Promise, Reflect, Uint8Array};
+use wasm_bindgen_futures::js_sys::{Float32Array, Promise, Uint8Array};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
+
+use crate::browser::look_up;
+
+mod effects;
 
 /// A compressor makes everything louder to make up for what it presses together. How
 /// much follows from its values, in the same way in every browser. This was measured.
@@ -38,6 +42,16 @@ extern "C" {
     fn create_panner(this: &AudioContext) -> Node;
     #[wasm_bindgen(method, js_name = createDynamicsCompressor)]
     fn create_compressor(this: &AudioContext) -> Node;
+    #[wasm_bindgen(method, js_name = createBiquadFilter)]
+    fn create_filter(this: &AudioContext) -> Node;
+    #[wasm_bindgen(method, js_name = createDelay)]
+    fn create_delay(this: &AudioContext, longest: f64) -> Node;
+    #[wasm_bindgen(method, js_name = createConvolver)]
+    fn create_convolver(this: &AudioContext) -> Node;
+    #[wasm_bindgen(method, js_name = createBuffer)]
+    fn create_buffer(this: &AudioContext, channels: u32, frames: u32, rate: f32) -> Buffer;
+    #[wasm_bindgen(method, getter, js_name = sampleRate)]
+    fn rate(this: &AudioContext) -> f32;
 
     /// Decodes sounds, also before the page may play any.
     type OfflineAudioContext;
@@ -51,12 +65,26 @@ extern "C" {
     type Buffer;
     #[wasm_bindgen(method, getter)]
     fn duration(this: &Buffer) -> f64;
+    #[wasm_bindgen(method, js_name = copyToChannel)]
+    fn copy_to(this: &Buffer, samples: &Float32Array, channel: u32);
 
     /// Any part of what turns buffers into sound. Each kind has some of these.
     #[wasm_bindgen(js_name = AudioNode)]
     type Node;
     #[wasm_bindgen(method)]
     fn connect(this: &Node, next: &Node);
+    #[wasm_bindgen(method)]
+    fn disconnect(this: &Node);
+    #[wasm_bindgen(method, setter, js_name = type)]
+    fn set_kind(this: &Node, kind: &str);
+    #[wasm_bindgen(method, setter)]
+    fn set_normalize(this: &Node, normalize: bool);
+    #[wasm_bindgen(method, getter)]
+    fn frequency(this: &Node) -> Dial;
+    #[wasm_bindgen(method, getter, js_name = Q)]
+    fn sharpness(this: &Node) -> Dial;
+    #[wasm_bindgen(method, getter, js_name = delayTime)]
+    fn delay_time(this: &Node) -> Dial;
     #[wasm_bindgen(method, setter)]
     fn set_buffer(this: &Node, buffer: &Buffer);
     #[wasm_bindgen(method, setter, js_name = loop)]
@@ -137,6 +165,8 @@ struct Output {
     context: Rc<AudioContext>,
     /// Where all sounds come together.
     end: Node,
+    /// Where the sounds of each group come in, on their way there.
+    buses: BTreeMap<u32, effects::Bus>,
 }
 
 struct Voice {
@@ -170,10 +200,10 @@ impl Speakers {
     /// Starts a sound. `number` is what it is called afterwards. Returns whether that
     /// was possible: it may not be decoded yet.
     pub fn start(&mut self, number: u64, sound: &Sound, tone: Tone, start: Start) -> bool {
-        let (Some(output), Some(buffer)) = (&self.output, &*sound.0.borrow()) else {
+        let (Some(output), Some(buffer)) = (&mut self.output, &*sound.0.borrow()) else {
             return false;
         };
-        let context = &output.context;
+        let context = output.context.clone();
         let now = context.time();
         self.voices.retain(|_, voice| voice.end > now);
         let length = buffer.duration();
@@ -196,7 +226,7 @@ impl Speakers {
         voice.source.connect(&voice.volume);
         voice.volume.connect(&voice.panner);
         voice.panner.connect(&voice.fade);
-        voice.fade.connect(&output.end);
+        voice.fade.connect(output.bus(start.bus).input());
         voice.volume.gain().set_value(tone.volume);
         voice.panner.pan().set_value(tone.pan);
         if start.fade > 0.0 {
@@ -209,6 +239,13 @@ impl Speakers {
         voice.source.start(0.0, from);
         self.voices.insert(number, voice);
         true
+    }
+
+    /// Sets what happens to the sounds of a bus, from now on.
+    pub fn set_effects(&mut self, bus: u32, effects: Effects) {
+        if let Some(output) = &mut self.output {
+            output.set_effects(bus, effects);
+        }
     }
 
     pub fn change(&mut self, number: u64, tone: Tone) {
@@ -274,7 +311,7 @@ impl Output {
         listen("visibilitychange", &listener);
         // There is one of these for as long as the page is open.
         listener.forget();
-        Some(Output { context, end })
+        Some(Output { context, end, buses: BTreeMap::new() })
     }
 }
 
@@ -287,12 +324,4 @@ fn is_page_hidden() -> bool {
 fn was_page_used() -> bool {
     let answer = look_up(&["navigator", "userActivation", "hasBeenActive"]);
     answer.is_undefined() || answer.is_truthy()
-}
-
-/// Follows names from the global object of the page.
-fn look_up(names: &[&str]) -> JsValue {
-    let global = wasm_bindgen_futures::js_sys::global().into();
-    names.iter().fold(global, |object, name| {
-        Reflect::get(&object, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
-    })
 }

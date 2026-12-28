@@ -27,6 +27,7 @@ The price is that rules need their own math and random numbers. The [determinism
 | Crate | Job |
 |---|---|
 | **The rules** | |
+| `lindworm-crew` | Shares work between the cores of the computer |
 | `lindworm-sim` | Math, random numbers, storage for entities, and state hashes |
 | `lindworm-world` | Objects, components, scenes, physics, and the `project!` macro |
 | `lindworm-derive` | `#[derive(Component)]` and `#[derive(Choice)]` |
@@ -81,6 +82,18 @@ The main scene stays for the whole game, and a level is an object in it with eve
 
 How a picture is cut into frames, and what its animations are called, belongs to the picture and not to a scene. In a project, each picture has a file of its own for this. In memory it is a `Sheet` in the main `Scene`, because the rules need it: they choose the frames. The main scene also holds the others, so a running game and a saved run contain everything in one text.
 
+### Tables of data
+
+A table is a struct with `#[derive(Row)]` and a file in `tables`. Its rows are kept as text like the values of a scene, and are part of the main `Scene` for the same reason as the sheets: a run has to contain everything that it was played with. `World::load` turns them into `Rows`, which rules can only read. They are therefore not part of the state or its hash, and a copy of the world shares them.
+
+A row can build on another one. It only has what it says itself, and `DataTable::inherited` looks up the rest, for the game as well as for the editor.
+
+### Other languages
+
+A game says everything in the language that it is written in, and its rules never see another one. Each translation is a file in `languages` with the words of the game and their translation, and is part of the main `Scene`, like the tables. Only when a picture of a tick is made, `Scene::in_language` looks up what stands in a `Text`. A run is therefore the same in every language, and the choice of the player is one of the settings.
+
+A text with a value keeps its name next to it, as in `{points=12}`. So the picture can find the translation, which may have the values in another order, and choose the form that fits the number in that language. `languages.rs` in the editor collects what can be read: fields that are texts, and what the code gives to `say` and the like. It leaves out what no player sees, such as the label of a ready-made button that every copy changes.
+
 ### Actions of the player
 
 `input.actions` lists what the player can do, and the keys for it. In memory it is a part of the main `Scene`, like the sheets, so every run contains the list that it was played with. The outside turns keys, mouse and controllers into actions, and an input only says which of them were done. A run therefore stays the same with other keys. If the list itself changed since a run, `Actions::since` says which action is which, and the inputs are translated before they are repeated.
@@ -105,17 +118,37 @@ Rules can ask for a new key, but this only leaves the game as a `Wish`, like the
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
 
+Several threads work out one tick together (`steps.rs`), and the result is the same with any number of them. For this, no two of them may ever push the same body at the same time. So each pair of colliders gets a color that no other pair with one of its bodies has (`colors.rs`), as in [Box2D](https://box2d.org/posts/2024/08/simd-matters/). A tick is then a list of stages, and each stage is a list of blocks which do not depend on each other: all pairs of one color, or all bodies. Whoever is free takes the next block, and a stage begins when the one before is done. All of this is planned before the threads begin, and nothing in the plan asks how many there are.
+
+The rest of the tick is split up too (`tick.rs`): looking up the colliders, making their parts, finding the boxes that overlap (`sweep.rs`), the tiles, the pairs and the new places. Each of these steps looks at many things that do not depend on each other, so it cuts them into blocks of a fixed size, and puts what comes out together in the order of the blocks. The threads live longer than a tick and `unsafe` is not allowed, so they cannot borrow from the world. The tick takes the tables it needs out of the world (`world.rs`), hands them to a job that owns them, and gets them back. A tick that panics leaves the world without them, so a world must be restored from a snapshot before it is used again. Getting memory anew takes longer than much of the work done with it, so the lists keep theirs for the next tick, and so do the shapes of the tiles.
+
+The numbers of a body that change during a tick are atomic (`live.rs`), because Rust does not know about colors. That costs almost nothing, and works without `unsafe`. The threads belong to `lindworm-crew`. They are made once, and there are as many as the processor has real cores. In a browser there is only one, which goes through the same stages. If two worlds go on at the same time, one of them has all threads, and the other one works alone.
+
 What has no body and still moves, such as a lift with a tween, gets its speed from the physics: `Touches` remembers where every solid thing without a body was, and what is somewhere else now moves there during the four steps. Only what moved is hashed, because all other places are those of the objects.
 
 A platform that only stops what comes from above is decided once in a tick, when the pairs are found: it stops a body whose lowest point was above it at the start of the tick, and otherwise there is no pair at all. For a map, each body has its own answer for each cell. A platform that lets it through counts as empty, so that the tiles next to it are open there.
 
-`world.near` finds colliders around a place without physics. For a rule that asks often, the engine makes an index right before it runs: a box around each collider, with close ones in the same group. From then on, the tables of places and colliders and the list of objects note what changes. A call looks at what the index finds, and at all that changed since, the way they are now. So the index only saves time, and never decides an answer. It is not a part of the state, and a snapshot does not contain it.
+Most of a level never moves, so physics remembers the colliders that stand still (`still.rs`). In each tick it only looks at those that changed, and at those close to something that moves. The tables note what changes for this. What it remembers is not a part of the state, and a snapshot does not contain it. A tick without it has the same result, which the tests compare.
+
+Bodies that lie still sleep (`sleep.rs`). All that touch each other or hang on each other fall asleep together, after 30 ticks in which none of them moved faster than 1/20 of a unit per second. A sleeping group is one value in the state, with everything that the solver needs to go on: the exact places, the pushes and the hinges. While it sleeps, its colliders stand still like those of a wall, so that they cost nothing either.
+
+Far from all players, things rest (`resting.rs`). Who is far follows from the state: the cameras, what keeps the world awake, and the hysteresis of the tick before. It is looked at again for an eighth of the things in each tick, so that a large world costs little. While the rules of a game run, tables leave resting objects out of their loops (`Table::hide`); engine code that a rule can call asks with `iter_all`. In physics a far body falls asleep at once and keeps its speed. It wakes when it is near again, or when something hits it, and then goes on until it lies still.
+
+A level in regions (`regions/`) has only what is near in the world. Which regions are there follows from the state: they are wanted around what is awake, asked for, and arrive a fixed number of ticks later, so that a slow disk never changes a run. What was changed is kept with the state, and objects can be put away with their values. A `Land` gives the regions: files, a pack, or memory. A generator of the game adds to them (`regions/generate.rs`). It makes a region from the seed, the place and the maps as they were when the level opened, never from the world, so that it can make it again at any time, and it keeps what it made until the region leaves.
+
+Who wakes has to follow from the state alone, because a copy of a world knows nothing about what changed before. So each group has a seal, a hash of everything that keeps it where it is: its bodies and colliders, its hinges with both ends, and the walls and tiles around it. A group wakes when the seal is not right any more. A tick that knows what changed only looks at the seals close to that, and one that does not looks at all of them. Both wake the same groups. A group also wakes when something quick gets to it, in the same tick, which then starts once more with that group awake. Otherwise a bullet would hit a wall first.
+
+`world.near` and `world.on_line` find colliders without physics. They use an index: a box around each collider, in lists that say which boxes are in which part of the world. The tables of places and colliders and the list of objects note what changes, and each question first takes over what changed since the one before. This works although a question only has a shared world, because the index is made of atomic numbers. A call then looks at what the index finds, the way it is now. So the index only saves time, and never decides an answer. It is not a part of the state either.
+
+With `world.think_together`, a rule lets many threads ask at the same time (`think.rs`). The world only is read while they do, so the first question takes over the changes and all later ones search without the lock.
 
 ### Maps
 
 A map is one object with one component, `Tiles`, and not an object for each tile. Its cells are kept in chunks of 16 x 16, which copies share until one of them changes. A snapshot of a large map therefore costs almost nothing, and a rule that changes a tile copies one chunk. What is drawn shares the chunks too, so no frame copies them.
 
 What a tile is belongs to its picture: the solid forms and the kinds are in the `Sheet`. `paint` in `tiles/kind.rs` puts tiles into cells and fits those of a kind to their neighbors. The editor, the AI tools and the rules all call this one function.
+
+How the cells lie is a `Grid`, which also belongs to the picture. It alone knows where the middle and the corners of a cell are, which cells are next to it, and which one is at a place, all in whole quarters of a cell. Drawing, painting, physics and rules ask it, and nothing else reckons with hexagons or diamonds. Kinds and solid sides count neighbors in the two steps of the grid, so that the same code works for all of them.
 
 A collider with corners is one or more parts without dents (`Convex`), each with a radius that is 0 for all but circles and capsules. `Points` cuts a free form into such parts when it is made, so the physics never has to. Parts know which of their sides are inside of the form, and never push at those. Boxes, circles and tiles among themselves have shorter ways of their own.
 
@@ -153,9 +186,14 @@ As with interfaces, a game without effects keeps its hashes: their empty tables 
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
+- **`Before`** is the state before the last tick. A window mixes it with the newest one, so it is needed in every tick. Tables note which rows change, for each who asked for that, and only those rows are copied. A change that is not noted would leave the copy behind. `check_rebuild` looks for that in every tick of a run.
 - **`Recording`** is a seed, all scenes and every input. An input is a list of pads, one for [each player](#several-players). A pad is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, one for a switch between a window and a full screen, the shape of the window, a typed letter, how far the wheel turned, and whether a controller was used last.
 - **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. While somebody steps or drags through the past, it also keeps a state every 8 ticks of the second they are in, so that a step back does not repeat the whole second. All snapshots together take about a gigabyte at most: with hundreds of thousands of particles there are fewer of them, and going back repeats more ticks. If a rule panics, it gets back to the last good state in the same way.
 - **`Crash`** says which system panicked in which tick.
+
+## Frames in an exported game
+
+A screen can show far more pictures than there are ticks, so an exported game does a tick on a thread of its own and draws meanwhile (`lindworm-player/src/turn.rs`). The window hands the whole running game over, with the keys that are held, and gets it back with the picture of the new tick. Nothing is shared, so there is nothing to lock. A tick begins in the last frame that leaves enough time for it (`clock.rs`), and until its time has come the window shows the two ticks before it. So keys are read a few milliseconds before a tick is due. Ticks that take longer than they last slow the game down, but not its frames. The window only waits for a tick if the game would fall behind without it, or if the game waits for the screen anyway, frames last 12.5 ms or more and ticks are quick. It never asks how fast the screen is. In a browser there is one thread, which does it all one after the other.
 
 ## How a game is shown
 
@@ -163,10 +201,12 @@ As with interfaces, a game without effects keeps its hashes: their empty tables 
 2. For each tick that is due, the player calls `step`. A computer that is too slow does a few ticks at most, and the game runs slower. A key that went down and up between two pictures still counts for one tick.
 3. The world is turned into a **`Scenery`** for each view: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it. With one view, there is only one. With several, the overlays of each player and those for everybody lie over them as sceneries of their own.
 4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. What moved further than half the height of the view in one tick was put there by a rule, and is shown at its new place at once. The editor then puts the debug lines on top, which exported games throw away.
-5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
+5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each. The tiles of maps are not turned into shapes: the card places them itself, from a texture that says which tile is where, which is kept while the map and the view allow it. [The rendering pipeline](architecture/RENDERING_PIPELINE.md) says what is kept, and when it is built again.
 6. If something glows, the same drawing also fills a second picture that has only the light. What does not glow is black there, and so covers the light behind it. `bloom.rs` makes this picture smaller step by step, adds the steps up again from the smallest to the largest, which spreads the light softly, and puts the result on top. Without anything that glows, none of this happens. A frame that covers the screen more than a hundred times goes to the graphics card in several pieces, because a system takes a card for broken if one piece needs seconds.
 
 Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
+
+A sheet of pictures is also kept in smaller copies, each half as large as the one before, and the shader takes the copy in which a pixel is about as large as a pixel of the screen (`lindworm-draw/src/atlas.rs`, `shapes.wgsl`). Far out, where a cell of a map is only a few pixels, `lindworm-player/src/charts.rs` draws a chunk of 16 x 16 cells as one picture in a second texture, in which every pixel is the mean color of one or more cells. A chart is made again only when its chunk changes, so a map of millions of cells costs as much as what is seen of it.
 
 ### Texts
 

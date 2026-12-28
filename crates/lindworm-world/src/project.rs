@@ -4,12 +4,14 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Game, StateHash, StateHasher, Table, Tick, Vec2};
 
-use crate::camera::{Filming, move_cameras};
+use crate::camera::{Filming, move_cameras, next_position};
 use crate::interface::{Interface, TABLES, click, finish_interface, pressed_button};
 use crate::load::find;
 use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
 use crate::physics::{Index, Indexed, is_solid, near, on_line};
 use crate::rebuild::Rebuild;
+use crate::regions::Regions;
+use crate::resting::{Far, Resting, look};
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::tiles::move_tiles;
@@ -17,12 +19,14 @@ use crate::timer::{Aging, end_lifetimes};
 use crate::transition::advance_transitions;
 use crate::tween::{TweenPart, Tweening, tween_all};
 use crate::view::{Cameras, view_with_mouse};
+use crate::ways::{Routing, move_walkers};
 use crate::writing::write_on;
+use crate::{Acoustics, Follower, Hinge, Pathfinder, Rail, Rope, Track};
 use crate::{
-    AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing, Drawing, Entry,
-    GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad, Pads, Pages,
-    Particles, Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape, Sheet,
-    Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
+    AnyRows, AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing,
+    Drawing, Entry, GameSettings, Hit, Key, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad,
+    Pads, Pages, Particles, Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape,
+    Sheet, Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
     Transition, Tween,
 };
 
@@ -44,6 +48,10 @@ pub struct Blocks<'a> {
     pub tiles: &'a Table<Tiles>,
     pub collider: &'a Table<Collider>,
     pub body: &'a Table<Body>,
+    pub hinge: &'a Table<Hinge>,
+    pub rail: &'a Table<Rail>,
+    pub rope: &'a Table<Rope>,
+    pub acoustics: &'a Table<Acoustics>,
     pub touches: &'a Touches,
     #[doc(hidden)]
     pub index: &'a Index,
@@ -52,6 +60,14 @@ pub struct Blocks<'a> {
     pub particles: &'a Table<Particles>,
     pub trail: &'a Table<Trail>,
     pub line: &'a Table<Line>,
+    pub far: &'a Table<Far>,
+    pub pathfinder: &'a Table<Pathfinder>,
+    pub follower: &'a Table<Follower>,
+    pub track: &'a Table<Track>,
+    pub resting: &'a Resting,
+    pub regions: &'a Regions,
+    /// The seed of the run.
+    pub seed: u64,
     #[doc(hidden)]
     pub loose: &'a Loose,
     pub tween: &'a Table<Tween>,
@@ -70,6 +86,9 @@ pub struct Blocks<'a> {
     pub keys: &'a Keys,
     pub settings: &'a Settings,
     pub game: &'a GameSettings,
+    /// All scenes, with what they say in other languages.
+    #[doc(hidden)]
+    pub scenes: &'a Scene,
     pub saved: &'a Saved,
     pub log: &'a Log,
     pub debug: &'a DebugDrawing,
@@ -105,6 +124,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     /// Every check with its path in the code.
     const CHECKS: &'static [(&'static str, Check<Self>)];
+    /// The levels whose land the game makes, with the functions that make it.
+    const GENERATORS: &'static [(&'static str, crate::Generator)];
 
     fn blocks(&self) -> Blocks<'_>;
 
@@ -117,6 +138,9 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn aging(&mut self) -> Aging<'_>;
 
     fn filming(&mut self) -> Filming<'_>;
+
+    #[doc(hidden)]
+    fn routing(&mut self) -> Routing<'_>;
 
     fn interface(&mut self) -> Interface<'_>;
 
@@ -135,10 +159,34 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn transitions(&mut self) -> &mut Table<Transition>;
 
+    fn resting_mut(&mut self) -> &mut Resting;
+
+    fn regions_mut(&mut self) -> &mut Regions;
+
+    /// The function that makes the land of a level, if the game has one for it.
+    fn generator(&self, level: &str) -> Option<crate::Generator> {
+        Self::GENERATORS.iter().find(|(name, _)| *name == level).map(|(_, generator)| *generator)
+    }
+
+    fn log_mut(&mut self) -> &mut Log;
+
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
 
     fn tables_mut(&mut self) -> (&mut Objects, Vec<(&'static str, &mut dyn AnyTable)>);
+
+    /// Every table of data with its name, in the order of the list in the code.
+    fn rows(&self) -> Vec<(&'static str, &dyn AnyRows)>;
+
+    fn rows_mut(&mut self) -> Vec<(&'static str, &mut dyn AnyRows)>;
+
+    /// Where a camera will be when this tick is over, as far as that can be told now: it
+    /// follows after all rules have run. A rule that puts something next to it asks this, so
+    /// that it is not a tick behind. It holds if nothing moves what the camera follows after
+    /// that rule. For a camera that follows nothing, it is where it is.
+    fn next_camera_position(&self, camera: EntityId) -> Vec2 {
+        next_position(&self.blocks(), camera)
+    }
 
     /// Where the mouse points to in the world. If the window is shared, it is what the player
     /// sees in whose part the mouse is.
@@ -214,6 +262,29 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         floor.filter(|_| is_solid(collider, id)).copied()
     }
 
+    /// The points of a [`Rope`], from the end on the object to the far one, as the last physics
+    /// left them. There are none before the first.
+    fn rope_points(&self, id: EntityId) -> Option<Vec<Vec2>> {
+        self.blocks().touches.rope_points(id)
+    }
+
+    /// Tears a [`Rope`] at the piece that is closest to a place.
+    ///
+    /// ```
+    /// # use lindworm_world::{EntityId, Project, vec2};
+    /// # extern crate lindworm_world as lindworm;
+    /// # lindworm::project! { components {} systems {} }
+    /// # fn chop(world: &mut World, bridge: EntityId) {
+    /// world.cut_rope(bridge, vec2!(2, 0));
+    /// # }
+    /// ```
+    fn cut_rope(&mut self, id: EntityId, near: Vec2) {
+        let moving = self.moving();
+        if moving.touches.cut_rope(id, near) {
+            moving.rope[id].torn = true;
+        }
+    }
+
     /// How fast something is, in units per second. This also goes for what has no body, if it
     /// is solid and a tween or a rule moved it before the last physics, such as a lift.
     fn velocity_of(&self, id: EntityId) -> Vec2 {
@@ -232,8 +303,14 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         Pad::new(held.iter().copied(), self.in_view(mouse))
     }
 
-    /// The same with [actions](crate::Actions): what is held, and where each
-    /// direction points.
+    /// The same as a player would: with these keys of the keyboard, the mouse or a controller,
+    /// and every [action](crate::Actions) that is on one of them. One key can do several
+    /// actions, and pressing it does all of them.
+    fn press_keys(&self, held: &[Key], mouse: Vec2) -> Pad {
+        self.blocks().keys.press_keys(held, self.in_view(mouse))
+    }
+
+    /// The same with actions alone: what is held, and where each direction points.
     ///
     /// ```
     /// # use lindworm_world::{Actions, Project, Scene, Vec2, vec2};
@@ -289,8 +366,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     /// Everything that a window of this shape shows, as in [`Pad::with_window`], from the bottom
     /// to the top. There is more than one picture if several players share the window, or if a
-    /// small camera lies over it. Particles that are far outside of it are left out, which makes
-    /// it much quicker on a large map.
+    /// small camera lies over it. Whatever is far outside of it is left out, so that the time
+    /// follows what there is to see, and not how large the world is.
     fn pictures_in(&self, window: u16) -> Vec<Picture> {
         Picture::in_window(&self.blocks(), window)
     }
@@ -325,8 +402,16 @@ impl Beginning {
         self.scenes.clone()
     }
 
+    pub fn shared(&self) -> &Arc<Scene> {
+        &self.scenes
+    }
+
     pub fn game(&self) -> &GameSettings {
         &self.scenes.game
+    }
+
+    pub fn all(&self) -> &Scene {
+        &self.scenes
     }
 
     pub fn sheets(&self) -> &[Sheet] {
@@ -479,8 +564,22 @@ pub fn begin_tick(
 
 /// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
 /// while something uses them.
-pub const EFFECT_TABLES: [&str; 7] =
-    ["particles", "tween", "transition", "drawing", "backdrop", "trail", "line"];
+pub const EFFECT_TABLES: [&str; 14] = [
+    "acoustics",
+    "rail",
+    "rope",
+    "particles",
+    "tween",
+    "transition",
+    "drawing",
+    "backdrop",
+    "trail",
+    "line",
+    "far",
+    "pathfinder",
+    "follower",
+    "track",
+];
 
 /// The objects of the scene have the same IDs in every round, and those that
 /// rules add never get an old one.
@@ -488,14 +587,79 @@ pub fn restart(new: &mut Objects, old: &Objects) {
     new.continue_after(old);
 }
 
-/// Gets ready for the questions that the system will most likely ask.
-pub fn begin_system(world: &mut impl Project, name: &'static str) {
-    world.indexed().begin_system(name);
+/// Gets ready for the questions that the system will most likely ask. Returns whether it hid
+/// something from the system, which [`end_system`] has to show again.
+pub fn begin_system(world: &mut impl Project) -> bool {
+    world.indexed().begin_system();
+    forget_new(world);
+    let unseen = world.blocks().resting.unseen();
+    // Going through all tables takes a while, and most games have nothing to hide.
+    let has_hidden = unseen.is_some();
+    if has_hidden {
+        hide(world, unseen);
+    }
+    has_hidden
 }
 
-pub fn end_system(world: &mut impl Project, name: &'static str) {
-    world.indexed().index.end_system(name);
+/// What was added in this tick does not rest yet, wherever it is.
+fn forget_new(world: &mut impl Project) {
+    if world.blocks().objects.new_ones().is_empty() {
+        return;
+    }
+    let new = world.blocks().objects.new_ones().to_vec();
+    world.resting_mut().forget(&new);
+}
+
+pub fn end_system(world: &mut impl Project, has_hidden: bool) {
+    if has_hidden {
+        hide(world, None);
+    }
     remove_gone(world);
+}
+
+/// Leaves these places out of all loops over tables, or nothing any more.
+pub(crate) fn hide(world: &mut impl Project, places: Option<Arc<Vec<u64>>>) {
+    for (_, table) in world.tables_mut().1 {
+        table.hide(places.clone());
+    }
+}
+
+/// The tables of what can be seen or touched, and so can rest far away.
+const RESTABLE: [&str; 11] = [
+    "shape",
+    "sprite",
+    "text",
+    "drawing",
+    "particles",
+    "collider",
+    "body",
+    "trail",
+    "line",
+    "pathfinder",
+    "follower",
+];
+/// Maps, cameras and what stays on the screen never rest.
+const NEVER_REST: [&str; 4] = ["tiles", "camera", "overlay", "backdrop"];
+
+/// Finds out who rests in the tick that begins.
+pub fn find_resting(world: &mut impl Project) {
+    let mut restable = Vec::new();
+    let mut never = Vec::new();
+    for (name, table) in world.tables() {
+        let into = if RESTABLE.contains(&name) {
+            &mut restable
+        } else if NEVER_REST.contains(&name) {
+            &mut never
+        } else {
+            continue;
+        };
+        let filled = table.filled();
+        into.resize(into.len().max(filled.len()), 0_u64);
+        into.iter_mut().zip(filled).for_each(|(word, filled)| *word |= filled);
+    }
+    restable.iter_mut().zip(&never).for_each(|(word, never)| *word &= !never);
+    let found = look(&world.blocks(), &restable);
+    *world.resting_mut() = found;
 }
 
 /// Removed objects must not reach the next system.
@@ -518,12 +682,25 @@ pub fn remove_gone(world: &mut impl Project) {
 /// and the physics see where it is in this tick.
 pub fn move_world(world: &mut impl Project) {
     if !world.blocks().is_paused {
+        let delay = u32::try_from(world.blocks().game.load_ticks).unwrap_or(0);
+        crate::regions::update(world, delay);
+        find_resting(world);
+        let stopped = world.blocks().resting.stopped();
+        hide(world, stopped);
         tween_all(world.tweening(TweenPart::World));
+        let blocks = world.blocks();
+        let unmoved = blocks.resting.unmoved(blocks.body.filled());
+        hide(world, unmoved);
+        move_walkers(world);
+        hide(world, None);
         remove_gone(world);
     }
 }
 
 pub fn end_tick(world: &mut impl Project) {
+    forget_new(world);
+    let stopped = world.blocks().resting.stopped();
+    hide(world, stopped);
     play_objects(world.sounding());
     if !world.blocks().is_paused {
         end_lifetimes(world.aging());
@@ -539,18 +716,22 @@ pub fn end_tick(world: &mut impl Project) {
     world.drift();
     finish_interface(world);
     write_on(world.texts());
+    hide(world, None);
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
     begin_effects(world);
 }
 
 /// Roughly how much memory a copy of the state takes. Only what there can be very many of
-/// matters: objects with a few components, and particles.
-pub fn bytes(blocks: &Blocks) -> u64 {
-    const OF_AN_OBJECT: u64 = 500;
+/// matters: objects, their components, and particles. Maps share what did not change.
+pub fn bytes(blocks: &Blocks, tables: &[(&'static str, &dyn AnyTable)]) -> u64 {
+    // Such as its name.
+    const OF_AN_OBJECT: u64 = 100;
+    let components: u64 = tables.iter().map(|(_, table)| table.bytes()).sum();
     let own = blocks.particles.iter().map(|(_, particles)| particles.bytes());
     let loose = blocks.loose.particles().map(|(_, left)| left.it.bytes());
-    u64::from(blocks.objects.count()) * OF_AN_OBJECT + own.chain(loose).sum::<u64>()
+    let particles: u64 = own.chain(loose).sum();
+    u64::from(blocks.objects.count()) * OF_AN_OBJECT + components + particles
 }
 
 /// Lets the effects of objects begin that have just come from a scene. A menu that slides in
@@ -591,6 +772,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// `world.restart()` starts from the beginning, for example after the player lost.
 /// `world.pause()` stops the game until `world.resume()`.
 ///
+/// After the components, there can be a list of tables of data, such as
+/// `tables { weapons: Weapon }`. Each is a field with [`Rows`](crate::Rows).
+///
 /// Systems run one after the other, in the order of the list, 60 times per
 /// second. The name of the game is the name of its package.
 ///
@@ -600,8 +784,11 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// After the systems, there can be a list of [bots](Bot), such as
 /// `bots { bots::careful }`. An AI can let them play.
 ///
-/// At the end, there can be a list of [checks](Check), such as
+/// Then there can be a list of [checks](Check), such as
 /// `checks { checks::nobody_is_in_a_wall }`, for what has to be true after every tick.
+///
+/// At the end, there can be a list of [generators](crate::Generator) that make the land of levels,
+/// such as `generate { "island" => land::island }`.
 ///
 /// ```
 /// use lindworm_world::{Component, Fx, Project, STEP, vec2};
@@ -637,10 +824,12 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 macro_rules! project {
     (
         components { $($table:ident: $component:ty),* $(,)? }
+        $(tables { $($rows:ident: $row:ty),* $(,)? })?
         $(always { $($always:path),* $(,)? })?
         systems { $($system:path),* $(,)? }
         $(bots { $($bot:path),* $(,)? })?
         $(checks { $($check:path),* $(,)? })?
+        $(generate { $($level:literal => $generator:path),* $(,)? })?
     ) => {
         $crate::__world! {
             place: $crate::Place,
@@ -652,6 +841,9 @@ macro_rules! project {
             body: $crate::Body,
             collider: $crate::Collider,
             hinge: $crate::Hinge,
+            rail: $crate::Rail,
+            rope: $crate::Rope,
+            acoustics: $crate::Acoustics,
             camera: $crate::Camera,
             sound: $crate::Sound,
             lifetime: $crate::Lifetime,
@@ -662,6 +854,10 @@ macro_rules! project {
             backdrop: $crate::Backdrop,
             trail: $crate::Trail,
             line: $crate::Line,
+            far: $crate::Far,
+            pathfinder: $crate::Pathfinder,
+            follower: $crate::Follower,
+            track: $crate::Track,
             overlay: $crate::Overlay,
             pin: $crate::Pin,
             stack: $crate::Stack,
@@ -673,6 +869,8 @@ macro_rules! project {
             bar: $crate::Bar,
             $($table: $component,)*
             ;
+            $($($rows: $row,)*)?
+            ;
             $($($always),*)?
             ;
             $($system),*
@@ -680,6 +878,8 @@ macro_rules! project {
             $($($bot),*)?
             ;
             $($($check),*)?
+            ;
+            $($($level => $generator),*)?
         }
     };
 }
@@ -688,8 +888,9 @@ macro_rules! project {
 #[macro_export]
 macro_rules! __world {
     (
-        $($table:ident: $component:ty,)* ;
-        $($always:path),* ; $($system:path),* ; $($bot:path),* ; $($check:path),*
+        $($table:ident: $component:ty,)* ; $($rows:ident: $row:ty,)* ;
+        $($always:path),* ; $($system:path),* ; $($bot:path),* ; $($check:path),* ;
+        $($level:literal => $generator:path),*
     ) => {
         /// The state of the game: every object, one table for each component,
         /// and what the player does.
@@ -706,6 +907,7 @@ macro_rules! __world {
             pub log: $crate::Log,
             pub debug: $crate::DebugDrawing,
             $(pub $table: $crate::Table<$component>,)*
+            $(pub $rows: $crate::Rows<$row>,)*
             #[doc(hidden)]
             pub __pause: $crate::__private::Pause,
             #[doc(hidden)]
@@ -714,7 +916,20 @@ macro_rules! __world {
             pub __index: $crate::__private::Index,
             #[doc(hidden)]
             pub __loose: $crate::__private::Loose,
+            #[doc(hidden)]
+            pub __resting: $crate::Resting,
+            #[doc(hidden)]
+            pub __regions: $crate::Regions,
+            #[doc(hidden)]
+            pub __ways: $crate::__private::Ways,
+            /// The seed of the run, which the land of generated levels is made with.
+            #[doc(hidden)]
+            pub __seed: u64,
         }
+
+        $(impl $crate::InTable for $row {
+            const TABLE: &'static str = stringify!($rows);
+        })*
 
         impl $crate::StateHash for World {
             fn hash_into(&self, hasher: &mut $crate::StateHasher) {
@@ -737,10 +952,15 @@ macro_rules! __world {
                     log: ::core::default::Default::default(),
                     debug: ::core::default::Default::default(),
                     $($table: $crate::Table::new(),)*
+                    $($rows: ::core::default::Default::default(),)*
                     __pause: ::core::default::Default::default(),
                     __beginning: ::core::default::Default::default(),
                     __index: ::core::default::Default::default(),
                     __loose: ::core::default::Default::default(),
+                    __resting: ::core::default::Default::default(),
+                    __regions: ::core::default::Default::default(),
+                    __ways: ::core::default::Default::default(),
+                    __seed: seed,
                 }
             }
 
@@ -750,19 +970,102 @@ macro_rules! __world {
                 seed: u64,
                 scene: &$crate::Scene,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
-                World::begin(seed, $crate::__private::Arc::new(scene.clone()))
+                World::begin(seed, seed, $crate::__private::Arc::new(scene.clone()))
             }
 
             fn begin(
                 seed: u64,
+                land_seed: u64,
                 scenes: $crate::__private::Arc<$crate::Scene>,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
                 let mut world = World::empty(seed);
+                world.__seed = land_seed;
                 let World { keys, sounds, settings, saved, .. } = &mut world;
                 $crate::__private::prepare(keys, sounds, (settings, saved), &scenes);
+                world.__beginning = $crate::__private::Beginning::new(scenes.clone());
                 let issues = $crate::__private::load(&mut world, &scenes);
-                world.__beginning = $crate::__private::Beginning::new(scenes);
                 (world, issues)
+            }
+
+            /// Whether it is far from all players and rests, so that rules do not see it in this
+            /// tick. Loops over tables leave such objects out, and `ids_all` has them as well.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn is_resting(&self, id: $crate::EntityId) -> bool {
+                self.__resting.is_unseen(id)
+            }
+
+            /// How many ticks went by since rules last saw this object, itself included. It is 1
+            /// for all that they see all the time, and more for an object that
+            /// [runs slower](crate::WhenFar::RunsSlower) or counts time while it rests.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn passed(&self, id: $crate::EntityId) -> u32 {
+                self.__resting.passed(id, self.tick)
+            }
+
+            /// The way around walls from one place to another, for something this wide. It is
+            /// searched at once. A [`pathfinder`](crate::Pathfinder) finds its own ways.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn route(
+                &mut self,
+                from: $crate::Vec2,
+                to: $crate::Vec2,
+                width: $crate::Fx,
+            ) -> $crate::Route {
+                $crate::__private::route(self, from, to, width)
+            }
+
+            /// The same from where an object is, with its width and what its collider meets.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn route_of(&mut self, id: $crate::EntityId, to: $crate::Vec2) -> $crate::Route {
+                $crate::__private::route_of(self, id, to)
+            }
+
+            /// Whether what is at a place is in the world. It always is, unless the level is
+            /// loaded in regions and the region there has not arrived.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn is_loaded(&self, position: $crate::Vec2) -> bool {
+                $crate::__private::is_loaded(&$crate::Project::blocks(self), position)
+            }
+
+            /// Lets every one of these objects look at the world and decide something, on
+            /// all cores of the computer. Nothing changes while they do. The answers come in
+            /// the order of the list, so that the rule can then act on them one by one. The
+            /// result is the same with any number of cores.
+            ///
+            /// It pays when a decision takes long, such as a search around walls, or when
+            /// there are thousands of them.
+            ///
+            /// ```
+            /// # use lindworm_world::{Fx, Place, Project, Table, Vec2, fx, vec2};
+            /// # extern crate lindworm_world as lindworm;
+            /// # lindworm::project! { components {} systems {} }
+            /// # let mut world = World::empty(0);
+            /// # let crowd = world.objects.add("Enemy");
+            /// # world.place.set(crowd, Place::at(vec2!(5, 0)));
+            /// let enemies = world.place.ids();
+            /// let ways = world.think_together(enemies, |world, id| {
+            ///     let others = world.near(world.place[id].position, fx!(2));
+            ///     (Vec2::ZERO - world.place[id].position).normalized_or(Vec2::ZERO) * fx!(3)
+            ///         + Vec2::new(Fx::int(others.len() as i32), Fx::ZERO)
+            /// });
+            /// for (id, way) in ways {
+            ///     world.place[id].position += way * lindworm::STEP;
+            /// }
+            /// ```
+            ///
+            /// The function only gets a shared world, so it cannot draw random numbers or
+            /// change anything. Do that when you go through the answers.
+            ///
+            /// # Panics
+            ///
+            /// If `decide` does.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn think_together<T: Send + 'static>(
+                &mut self,
+                objects: $crate::__private::Vec<$crate::EntityId>,
+                decide: impl Fn(&World, $crate::EntityId) -> T + Send + Sync + 'static,
+            ) -> $crate::__private::Vec<($crate::EntityId, T)> {
+                $crate::__private::think_together(self, World::empty(0), objects, decide)
             }
 
             /// Adds a copy of a scene, such as a bullet, and returns the object at
@@ -896,6 +1199,62 @@ macro_rules! __world {
                 $crate::__private::cell_center(self, map, cell)
             }
 
+            /// The cells of a map that have a side in common with this one: four, or six in
+            /// a map of hexagons.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cells_beside(
+                &self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+            ) -> $crate::__private::Vec<$crate::Cell> {
+                $crate::__private::cells_beside(self, map, cell)
+            }
+
+            /// How many steps it is from one cell of a map to another, if each step goes over
+            /// a side of a cell and nothing is in the way.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cell_distance(
+                &self,
+                map: $crate::EntityId,
+                from: $crate::Cell,
+                to: $crate::Cell,
+            ) -> i32 {
+                $crate::__private::cell_distance(self, map, from, to)
+            }
+
+            /// The cheapest way from one cell of a map to another, over the sides of cells,
+            /// without the first one. `cost` says what it takes to step into a cell, at
+            /// least 1, or `None` if one cannot. The way stays among the tiles of the map
+            /// and one cell around them.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cell_route(
+                &self,
+                map: $crate::EntityId,
+                from: $crate::Cell,
+                to: $crate::Cell,
+                cost: impl Fn($crate::Cell) -> Option<u32>,
+            ) -> Option<$crate::__private::Vec<$crate::Cell>> {
+                $crate::__private::cell_route(self, map, [from, to], cost)
+            }
+
+            /// Every cell of a map that can be reached from a cell with so many points, with
+            /// what it takes to get there, row by row from the lower left. `cost` is that of
+            /// [`cell_route`](Self::cell_route).
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cells_in_reach(
+                &self,
+                map: $crate::EntityId,
+                from: $crate::Cell,
+                points: u32,
+                cost: impl Fn($crate::Cell) -> Option<u32>,
+            ) -> $crate::__private::Vec<($crate::Cell, u32)> {
+                $crate::__private::cells_in_reach(self, map, from, points, cost)
+            }
+
             /// The tile in a cell of a map.
             #[allow(dead_code, reason = "not every game needs it")]
             #[track_caller]
@@ -991,18 +1350,18 @@ macro_rules! __world {
                 $($crate::System {
                     name: stringify!($always),
                     run: |world, _| {
-                        $crate::__private::begin_system(world, stringify!($always));
+                        let has_hidden = $crate::__private::begin_system(world);
                         $always(world);
-                        $crate::__private::end_system(world, stringify!($always));
+                        $crate::__private::end_system(world, has_hidden);
                     },
                 },)*
                 $($crate::System {
                     name: stringify!($system),
                     run: |world, _| {
                         if !world.__pause.is_on {
-                            $crate::__private::begin_system(world, stringify!($system));
+                            let has_hidden = $crate::__private::begin_system(world);
                             $system(world);
-                            $crate::__private::end_system(world, stringify!($system));
+                            $crate::__private::end_system(world, has_hidden);
                         }
                     },
                 },)*
@@ -1021,7 +1380,7 @@ macro_rules! __world {
                             }
                             None => return,
                         }
-                        let (mut start, _) = World::begin(0, scenes);
+                        let (mut start, _) = World::begin(0, world.__seed, scenes);
                         $crate::__private::restart(&mut start.objects, &world.objects);
                         *world = World {
                             tick: world.tick,
@@ -1033,6 +1392,7 @@ macro_rules! __world {
                             sounds: world.sounds.clone(),
                             log: world.log.clone(),
                             debug: world.debug.clone(),
+                            $($rows: world.$rows.clone(),)*
                             ..start
                         };
                         $crate::__private::begin_effects(world);
@@ -1063,15 +1423,59 @@ macro_rules! __world {
                     log: self.log.rebuilt(),
                     debug: self.debug.rebuilt(),
                     $($table: self.$table.rebuilt(),)*
+                    // They never change, and nothing in them is a shortcut.
+                    $($rows: self.$rows.clone(),)*
                     __pause: self.__pause.rebuilt(),
                     __beginning: scenes,
                     __index: self.__index.rebuilt(),
                     __loose: self.__loose.rebuilt(),
+                    __resting: self.__resting.clone(),
+                    __regions: self.__regions.rebuilt(),
+                    __ways: self.__ways.rebuilt(),
+                    __seed: self.__seed,
                 }
             }
 
+            /// Every field is named here as well. One that is left out would stay behind.
+            fn follow(&mut self, now: &mut World, watch: &$crate::Watch) {
+                let World {
+                    tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
+                    $($table,)*
+                    $($rows,)*
+                    __pause,
+                    __beginning,
+                    __index,
+                    __loose,
+                    __resting,
+                    __regions,
+                    __ways,
+                    __seed,
+                } = now;
+                self.tick = *tick;
+                self.objects.follow(objects, watch);
+                self.keys.clone_from(keys);
+                self.settings.clone_from(settings);
+                self.saved.clone_from(saved);
+                self.random.clone_from(random);
+                self.touches.follow(touches, watch);
+                self.sounds.clone_from(sounds);
+                self.log.clone_from(log);
+                self.debug.clone_from(debug);
+                $(self.$table.follow($table, watch);)*
+                $(self.$rows.clone_from($rows);)*
+                self.__pause = *__pause;
+                self.__beginning.clone_from(__beginning);
+                self.__index.clone_from(__index);
+                self.__loose.clone_from(__loose);
+                self.__resting.clone_from(__resting);
+                self.__regions.clone_from(__regions);
+                self.__ways.clone_from(__ways);
+                self.__seed = *__seed;
+            }
+
             fn bytes(&self) -> u64 {
-                $crate::__private::bytes(&$crate::Project::blocks(self))
+                let tables = $crate::Project::tables(self);
+                $crate::__private::bytes(&$crate::Project::blocks(self), &tables)
             }
 
             /// The one list of what the state is made of. The hash takes it in this order.
@@ -1082,12 +1486,20 @@ macro_rules! __world {
                 let World {
                     tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
                     $($table,)*
+                    // The same as those of the scenes, which every run contains.
+                    $($rows: _,)*
                     __pause,
                     // It is the same after every tick of a run.
                     __beginning: beginning,
                     // It only makes `near` faster.
                     __index: _,
                     __loose: loose,
+                    __resting: resting,
+                    __regions: regions,
+                    // It only says what the maps and colliders say.
+                    __ways: _,
+                    // The same in every run of this recording, and in the hash of the regions.
+                    __seed: _,
                 } = self;
                 part("tick", tick);
                 part("objects", objects);
@@ -1117,6 +1529,12 @@ macro_rules! __world {
                 if !loose.is_empty() {
                     part("loose particles", loose);
                 }
+                if !resting.is_idle() {
+                    part("resting", resting);
+                }
+                if regions.is_on() {
+                    part("regions", regions);
+                }
             }
 
             fn describe_difference(
@@ -1133,6 +1551,8 @@ macro_rules! __world {
                 &[$((stringify!($bot), |world| $bot(world).map(::core::convert::Into::into))),*];
             const CHECKS: &'static [(&'static str, $crate::Check<World>)] =
                 &[$((stringify!($check), $check)),*];
+            const GENERATORS: &'static [(&'static str, $crate::Generator)] =
+                &[$(($level, $generator)),*];
 
             fn blocks(&self) -> $crate::Blocks<'_> {
                 $crate::Blocks {
@@ -1147,6 +1567,10 @@ macro_rules! __world {
                     tiles: &self.tiles,
                     collider: &self.collider,
                     body: &self.body,
+                    hinge: &self.hinge,
+                    rail: &self.rail,
+                    rope: &self.rope,
+                    acoustics: &self.acoustics,
                     touches: &self.touches,
                     index: &self.__index,
                     text: &self.text,
@@ -1154,6 +1578,13 @@ macro_rules! __world {
                     particles: &self.particles,
                     trail: &self.trail,
                     line: &self.line,
+                    far: &self.far,
+                    pathfinder: &self.pathfinder,
+                    follower: &self.follower,
+                    track: &self.track,
+                    resting: &self.__resting,
+                    regions: &self.__regions,
+                    seed: self.__seed,
                     loose: &self.__loose,
                     tween: &self.tween,
                     transition: &self.transition,
@@ -1171,6 +1602,7 @@ macro_rules! __world {
                     keys: &self.keys,
                     settings: &self.settings,
                     game: self.__beginning.game(),
+                    scenes: self.__beginning.all(),
                     saved: &self.saved,
                     log: &self.log,
                     debug: &self.debug,
@@ -1180,14 +1612,20 @@ macro_rules! __world {
 
             fn moving(&mut self) -> $crate::Moving<'_> {
                 $crate::Moving {
-                    objects: &self.objects,
+                    objects: &mut self.objects,
                     place: &mut self.place,
                     body: &mut self.body,
-                    collider: &self.collider,
-                    hinge: &self.hinge,
-                    tiles: &self.tiles,
-                    sheets: self.__beginning.sheets(),
+                    collider: &mut self.collider,
+                    hinge: &mut self.hinge,
+                    rail: &mut self.rail,
+                    rope: &mut self.rope,
+                    resting: &mut self.__resting,
+                    tiles: &mut self.tiles,
+                    pathfinder: &mut self.pathfinder,
+                    scenes: self.__beginning.shared(),
                     touches: &mut self.touches,
+                    index: &mut self.__index,
+                    log: &mut self.log,
                 }
             }
 
@@ -1281,11 +1719,34 @@ macro_rules! __world {
                 }
             }
 
+            fn routing(&mut self) -> $crate::__private::Routing<'_> {
+                $crate::__private::Routing {
+                    objects: &mut self.objects,
+                    place: &mut self.place,
+                    collider: &mut self.collider,
+                    body: &mut self.body,
+                    hinge: &mut self.hinge,
+                    rail: &mut self.rail,
+                    tiles: &mut self.tiles,
+                    pathfinder: &mut self.pathfinder,
+                    follower: &mut self.follower,
+                    track: &mut self.track,
+                    line: &mut self.line,
+                    overlay: &mut self.overlay,
+                    pin: &mut self.pin,
+                    sheets: self.__beginning.sheets(),
+                    ways: &mut self.__ways,
+                    tick: self.tick,
+                    steps: self.__beginning.game().way_steps.max(0).cast_unsigned(),
+                }
+            }
+
             fn filming(&mut self) -> $crate::__private::Filming<'_> {
                 $crate::__private::Filming {
                     objects: &self.objects,
                     place: &mut self.place,
                     camera: &mut self.camera,
+                    keys: &self.keys,
                 }
             }
 
@@ -1325,6 +1786,18 @@ macro_rules! __world {
                 ])
             }
 
+            fn resting_mut(&mut self) -> &mut $crate::Resting {
+                &mut self.__resting
+            }
+
+            fn regions_mut(&mut self) -> &mut $crate::Regions {
+                &mut self.__regions
+            }
+
+            fn log_mut(&mut self) -> &mut $crate::Log {
+                &mut self.log
+            }
+
             fn tables_mut(
                 &mut self,
             ) -> (
@@ -1335,6 +1808,22 @@ macro_rules! __world {
                     $((stringify!($table), &mut self.$table as &mut dyn $crate::AnyTable)),*
                 ]);
                 (&mut self.objects, tables)
+            }
+
+            fn rows(
+                &self,
+            ) -> $crate::__private::Vec<(&'static str, &dyn $crate::AnyRows)> {
+                $crate::__private::Vec::from([
+                    $((stringify!($rows), &self.$rows as &dyn $crate::AnyRows)),*
+                ])
+            }
+
+            fn rows_mut(
+                &mut self,
+            ) -> $crate::__private::Vec<(&'static str, &mut dyn $crate::AnyRows)> {
+                $crate::__private::Vec::from([
+                    $((stringify!($rows), &mut self.$rows as &mut dyn $crate::AnyRows)),*
+                ])
             }
         }
     };

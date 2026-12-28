@@ -20,7 +20,7 @@ pub struct Ending {
 pub fn lose(world: &mut World) {
     let id = world.add_scene("ending", Vec2::ZERO);
     if let Some(text) = world.ending[id].title.and_then(|title| world.text.get_mut(title)) {
-        text.text = "You died".to_owned();
+        text.say("You died");
         text.color = Color::hex(0xFF5D5D);
     }
     world.sound[id].file = "lose.wav".into();
@@ -31,10 +31,7 @@ pub fn update(world: &mut World) {
         let ending = &mut world.ending[id];
         if !std::mem::replace(&mut ending.is_counted, true) {
             let record = ending.record;
-            let words = best::keep(world);
-            if let Some(text) = record.and_then(|record| world.text.get_mut(record)) {
-                text.text = words.to_owned();
-            }
+            best::keep(world, record);
         }
     }
     // One key can do both, and whoever dies while shooting has not seen the words yet.

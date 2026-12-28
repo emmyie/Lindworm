@@ -3,7 +3,10 @@
 
 extern crate lindworm_world as lindworm;
 
-use lindworm::{Button, Chosen, Fx, Pad, Play, Project, Saved, Scene, Settings, Sound, fx, vec2};
+use lindworm::{
+    Button, Chosen, Effects, Fx, Pad, Play, Project, Saved, Scene, Settings, Sound, StateHash,
+    StateHasher, fx, vec2,
+};
 use lindworm_run::{History, check_independent, check_rollback};
 
 fn make_noise(world: &mut World) {
@@ -258,4 +261,94 @@ fn music_with_several_files_stays_with_one_of_them() {
         sounds.play_music("day.ogg, night.ogg");
         assert_eq!(sounds.music(), Some(chosen.as_str()));
     }
+}
+
+const ROOMS: &str = "lindworm-scene 1
+
+object 00000001 Camera
+  place
+    position 0 0
+  camera
+    height 10
+
+object 00000002 Cave
+  place
+    position 10 0
+  acoustics
+    size 6 4
+    hall 0.5
+    hall_size 0.9
+    echo 0.25
+
+object 00000003 Well
+  place
+    position 10 0
+  acoustics
+    size 1 1
+    hall 0.75
+    hall_size 0.2
+    dull 0.5
+
+object 00000004 Fog
+  place
+    position -10 0
+  acoustics
+    size 0 0
+    dull 0.25
+    group all
+
+object 00000005 Nothing
+  place
+    position 10 0
+  acoustics
+    size 2 2
+    group music
+";
+
+fn hash(world: &World) -> u64 {
+    let mut hasher = StateHasher::default();
+    world.hash_into(&mut hasher);
+    hasher.finish()
+}
+
+/// What happens to each group of sounds with the camera at `x`.
+fn effects_at(x: i32) -> Vec<(String, Effects)> {
+    let scene = Scene::parse(ROOMS).unwrap();
+    let (mut world, problems) = World::load(1, &scene);
+    assert_eq!(problems, []);
+    let camera = world.camera.ids()[0];
+    world.place[camera].position.x = Fx::int(x);
+    world.soundscape().effects
+}
+
+#[test]
+fn areas_change_what_is_heard_while_the_view_is_inside() {
+    let room = Effects::default();
+    let fog = ("all".to_owned(), Effects { dull: fx!(0.25), ..room });
+    // Far from everything, only what is everywhere.
+    assert_eq!(effects_at(0), std::slice::from_ref(&fog));
+    assert_eq!(effects_at(-20), std::slice::from_ref(&fog));
+    // Inside the cave, and at its very edge.
+    let cave = Effects { hall: fx!(0.5), hall_size: fx!(0.9), echo: fx!(0.25), ..room };
+    assert_eq!(effects_at(13), [("effects".to_owned(), cave), fog.clone()]);
+    assert_eq!(effects_at(14), std::slice::from_ref(&fog));
+    // In the well inside of it, the most of each counts, and the hall of the stronger one.
+    let well = Effects { dull: fx!(0.5), hall: fx!(0.75), hall_size: fx!(0.2), ..cave };
+    assert_eq!(effects_at(10), [("effects".to_owned(), well), fog]);
+}
+
+#[test]
+fn rules_change_what_is_heard_and_can_take_it_back() {
+    let scene = Scene::parse(ROOMS).unwrap();
+    let (mut world, _) = World::load(1, &scene);
+    let before = hash(&world);
+    let under_water = Effects { dull: fx!(0.8), ..Effects::default() };
+    world.sounds.set_effects("music", under_water);
+    assert_eq!(world.sounds.effects("music"), under_water);
+    assert_ne!(hash(&world), before);
+    assert!(world.soundscape().effects.contains(&("music".to_owned(), under_water)));
+    // Nothing is left of it, so a game that never asks has the same hashes as before.
+    world.sounds.set_effects("music", Effects::default());
+    assert_eq!(hash(&world), before);
+    assert_eq!(world.sounds.effects("music"), Effects::default());
 }

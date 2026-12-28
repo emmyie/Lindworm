@@ -15,6 +15,8 @@
 | A lift, or a wall that moves | Shape, Collider, and a [Tween](effects.md#move-turn-and-fade) that moves it |
 | A platform that can be jumped through | Shape, Collider with **One way** on |
 | A door, a wheel or a seesaw | Shape, Collider, Body, Hinge |
+| A drawer, a piston or a lift that a motor pushes | Shape, Collider, Body, Rail |
+| A swinging lamp, a tether or a banner | Rope |
 
 Nothing can push an object without a body. It only moves if a tween or a rule moves it.
 
@@ -25,9 +27,25 @@ Nothing can push an object without a body. It only moves if a tween or a rule mo
 - **Friction** decides whether things slide or grip. Between two objects, both count, and if one has 0 they slide.
 - **Bounce** at 1 keeps all speed, and at 0 the object stays where it lands.
 
+## What lies still sleeps
+
+A body that has been lying still for half a second falls asleep. It stays where it is, still touches what it touched, and costs hardly any time. So a level can be full of boxes: 100,000 of them that lie in stacks take about 1 ms in each tick on a fast computer, and most of that is for the few that move.
+
+You do not have to do anything for it. Bodies that lie on each other sleep together, and all of them wake in the same tick in which
+
+- something solid moves against one of them,
+- a rule changes something about one of them, such as its speed, its place or its weight,
+- what they lie on or hang on moves, changes or goes away, also if it is a single tile of a map.
+
+Try it: put a box with a **Body** on another one, and wait a second. Then take the lower one away in the running game. The upper one falls at once.
+
+`world.touches.is_asleep(id)` tells whether a body sleeps. Turn **Sleeps** off for one that must never stop, however slowly it moves. A body that touches nothing and drifts goes on by itself, so clouds and planets do not need this. What stands on a moving lift never sleeps either. **Bodies that lie still sleep** in the settings of the project turns it off for the whole game.
+
 ## Forms
 
 A collider can have any of the [forms of a shape](objects.md#shape). **Capsule** suits people, **Ramp** a slope, and **Free** goes around corners that [you draw](editor.md#free-forms).
+
+It lies around the middle of its object, and **Offset** moves it from there, such as to the foot of a tree or a house whose picture stands on the ground. A box, round or capsule with an offset is much quicker than a free form made for the same place. A body still turns around the middle of its object, so for something that tumbles, move the picture instead.
 
 - Free forms are filled. A ball can lie in a dent, but not inside of the form.
 - They can have a body too, and fall, roll and tip over like everything else. The weight is spread evenly over the inside.
@@ -89,9 +107,64 @@ Every collider can say what it is, with **Layers**, and what it touches, with **
 
 ## Hinges
 
-A hinge holds one point of its object. **At** is that point, seen from the middle of the object, so a door of width 2 hangs at `-1, 0`. **To** is what it hangs on, and the two do not stop each other.
+A hinge holds one point of its object. **At** is that point, seen from the middle of the object, so a door of width 2 hangs at `-1, 0`. **To** is what it hangs on, and the two do not stop each other, unless **Collides** is on. In the scene, drag the ring to move the point.
 
 A seesaw is a long box with Body, Collider and Hinge, and nothing in **To**. Put a heavy ball on one side, and it tips over. With some **Spring**, it swings back.
+
+**A motor.** With a **Motor force** above 0, the hinge turns by itself at **Motor speed** degrees per second. Try it: give a long box a Body, a Collider and a Hinge, set **Motor speed** to 90 and **Motor force** to 20, and start the game. It turns like a mill, and pushes away what is in its way.
+
+A motor is only as strong as you make it. With a force of 1, it just lifts a weight of 1 that sits one unit from the point, so what is heavier or further out stops it or turns it back. With a speed of 0, the motor holds the object still as well as it can, such as a door that does not swing by itself. A motor that has a speed never [sleeps](#what-lies-still-sleeps).
+
+**Limits.** Turn on **Limited**, and the hinge only turns between **Lowest** and **Highest**, counted from the angle that it had at the start. The scene shows them as an arc around the point. A flipper has limits of -30 and 30, and a motor whose speed a rule changes:
+
+`world.hinge[id].motor_speed = fx!(-360);`
+
+**Breaking.** With a number in **Breaks at**, the hinge comes off once it has to hold more than that weight, and stays off. A sudden jerk counts too, so a sign of weight 1 that something heavy drops onto breaks at 3, although it hangs there forever by itself. Rules find out with `world.hinge.get(id).is_some_and(|hinge| hinge.is_broken())`.
+
+## Rails
+
+A rail holds its object on a straight line. The object slides along it, and never turns. **Direction** is the way the line goes, and **At** is the point of the object that is on the line. **To** is what the line belongs to: with nothing, the line stays where it is, and with another object, it moves and turns with that one, such as a drawer in a cart.
+
+Try it, for a lift: give a flat box a Body, a Collider and a Rail. Set **Direction** to 90, **Limited** on, **Highest** to 4, **Motor speed** to 1 and **Motor force** to 20. Put a box with a Body on top, and start the game. The lift goes up with the box, and stops after 4 units. A box of more weight than the motor can lift stays down.
+
+The motor, **Limited**, **Spring** and **Breaks at** work as for a hinge, along the line instead of around the point. A rail without a motor and without a spring lets the object slide freely, so gravity pulls it to the lower end. What breaks a rail is what pushes it sideways, off the line.
+
+A lift that a [tween](#lifts-and-other-things-that-move) moves goes where it goes, however much is on it. One on a rail is a thing with weight of its own, which can be stopped, loaded and broken.
+
+## Ropes
+
+A rope goes from a point of its object to a point of another one, or of the background. It pulls, and never pushes: it sags, swings, and catches what falls to its end. Both ends pull what they are tied to, so that two boxes on one rope drag each other along.
+
+Try it, for a swinging lamp: add an object with a Shape, a Collider, a Body and a Rope. The rope's far end is 3 units above the object. Set the **Velocity** of the Body to `4, 0`, and start the game. The lamp swings from that point.
+
+In the scene, drag the two rings to move the ends. Pick an object in **To** to tie the far end to it. The end then goes to the middle of that object. An end on an object without a Body stays with it, so that a tween can move the point that something hangs from. With **Loose**, the far end hangs free.
+
+A rope is as long as the way between its ends at the start. Give **Length** a number to make it longer, so that it sags, or shorter, so that it yanks its ends together. It is made of pieces of at most a quarter of a unit, each of which is a little weight of its own.
+
+**A winch.** A rule changes the length, and the rope takes up or gives out at the end on the object:
+
+`world.rope[id].length = (world.rope[id].length - STEP).max(fx!(1));`
+
+This needs a **Length** to start from, not 0.
+
+**Tearing.** With a number in **Breaks at**, the rope tears at the piece that has to hold more than that weight, and both halves fall. A sudden jerk counts too. A rope tears only once, and what is then tied to nothing is gone, such as the far part of a rope with a loose end. A rule can cut a rope at a place, and can find out whether it is torn:
+
+| Code | What it does |
+|---|---|
+| `world.cut_rope(id, place)` | Tears the rope at the piece closest to the place |
+| `world.rope.get(id).is_some_and(Rope::is_torn)` | Whether it is torn |
+| `world.rope_points(id)` | Where its points are, from the object to the far end, such as to hang a lantern on the middle one |
+
+Setting `world.rope[id].torn = false` puts a torn rope back as it was at the start.
+
+**Solid.** Without it, nothing is in the way of a rope: it goes through walls and floors. Turn **Solid** on, and it lies on floors, bends around corners and can carry somebody.
+
+Try it, for a rope bridge: add a floor on each side of a gap, add an empty object with a Rope at the edge of the left one, set **There** to the way to the right edge, such as `10, 0`, set **Length** to a bit more than that, such as `10.5`, and turn **Solid** on. Put a box with a Body above the middle, and start the game. The bridge sags under the box and carries it.
+
+- What stands on a solid rope touches it, so that `world.ground_under` finds it and a player can jump off.
+- It carries things that are far heavier than itself. More **Weight** makes it swing more slowly, not stronger.
+- A solid rope goes through other ropes, and through the object in **To**.
+- It takes about five times as much time as one that is not solid, and is computed even while it lies still. A bridge of 10 units is about half a millisecond in each tick.
 
 ## Touches
 
@@ -125,11 +198,10 @@ The distance counts from the edge of a collider, whether it is solid or not. An 
 
 `near` does not look at layers. Leave out what does not count with `is_in_layer`.
 
-Hundreds of calls in a tick are fine, also in a game with thousands of colliders. A rule that asks often only looks at what is close, and at everything that changed since the rule began. Three things take longer:
+Thousands of calls in a tick are fine, also in a level with a hundred thousand colliders. Each one only looks at what is close, and it does not matter whether objects move in between. Two things take longer:
 
-- The first tick in which a rule asks often. It looks at every collider in each call.
-- `world.place.iter_mut()` and `world.collider.iter_mut()` before a call in the same rule, because then everything may have changed. Change single objects with `world.place[id]` instead.
-- Thousands of objects that all ask and move in the same rule. Let some of them ask in one tick and the others in the next.
+- `world.place.iter_mut()` and `world.collider.iter_mut()` between two calls, because then everything may have changed. Change single objects with `world.place[id]` instead.
+- A rule that adds many thousands of new objects and asks after each of them. Add them all first, and ask in the next rule.
 
 ## What is on a line
 

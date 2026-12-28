@@ -17,6 +17,8 @@ lindworm-world.workspace = true
 [features]
 # Lets a game run without the editor. Exported games are built with it.
 window = ["dep:lindworm-player"]
+# An export for development turns this on as well.
+dev = ["lindworm-player?/dev"]
 
 [[test]]
 name = "link"

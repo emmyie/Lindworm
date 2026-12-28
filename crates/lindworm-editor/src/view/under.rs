@@ -1,6 +1,8 @@
 //! The menu of the scene. It names what is under the mouse, so that covered objects
 //! can be selected, and then lists what can be done.
 
+use std::collections::HashSet;
+
 use lindworm_ui::{Entry, Icon, Id, Rect, Ui};
 
 use super::entry_for;
@@ -28,10 +30,11 @@ pub fn menu(
         return None;
     }
     let found: Vec<_> = under.iter().filter_map(|id| workspace.document.scene().get(*id)).collect();
+    let selected: HashSet<u32> = workspace.selection.iter().copied().collect();
     let mut entries: Vec<Entry> = found
         .iter()
         .map(|object| {
-            let is_selected = workspace.selection.contains(&object.id);
+            let is_selected = selected.contains(&object.id);
             let icon =
                 if is_selected { Icon::Check } else { object_icon(workspace, Some(object)).0 };
             let (text, hint) = (object.name.clone(), "Select".to_owned());

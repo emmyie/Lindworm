@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::sync::Arc;
 
 use lindworm_link::{
-    FieldKind, Heard, Mark, MarkForm, Named, ObjectInfo, Soundscape, ValueName, Watched, Whose,
+    FieldKind, Heard, MarkForm, Named, ObjectInfo, Scenery, Soundscape, ValueName, Watched, Whose,
 };
-use lindworm_world::{ENGINE_VERSION, EntityId};
+use lindworm_run::ENGINE_VERSION;
+use lindworm_world::EntityId;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -74,7 +76,7 @@ pub fn look(folder: &Folder, arguments: Value, kept: &mut Kept) -> Result<String
         describe_log(&mut text, &log);
     }
     describe_sounds(&mut text, &moment.sounds);
-    describe_marks(&mut text, &moment.views[0].marks);
+    describe_marks(&mut text, &moment.views[0]);
     describe_progress(&mut text, &moment.chosen);
     let is_wanted =
         |name: &str| components.is_empty() || components.iter().any(|known| known == name);
@@ -122,6 +124,10 @@ pub fn look(folder: &Folder, arguments: Value, kept: &mut Kept) -> Result<String
         if !values.parts.iter().any(|(name, _)| is_wanted(name)) {
             let names: Vec<&str> = values.parts.iter().map(|(name, _)| name.as_str()).collect();
             let _ = writeln!(text, "  none of these components, only {}", names.join(", "));
+        }
+        if is_wanted("pathfinder") && !values.way.is_empty() {
+            let points = values.way.iter().map(|[x, y]| format!("{x:.2} {y:.2}"));
+            let _ = writeln!(text, "  on its way over {}", points.collect::<Vec<_>>().join(", "));
         }
         for (component, fields) in values.parts.iter().filter(|(name, _)| is_wanted(name)) {
             let _ = writeln!(text, "  {component}");
@@ -187,22 +193,30 @@ fn compare_objects(text: &mut String, rows: &[Row]) {
 }
 
 /// What rules drew with `world.debug`.
-fn describe_marks(text: &mut String, marks: &[Mark]) {
+fn describe_marks(text: &mut String, view: &Scenery) {
+    let marks = &view.marks;
     if marks.is_empty() {
         return;
     }
     text.push_str("Drawn with world.debug:\n");
-    let at = |[x, y]: [f32; 2]| format!("{} {}", decimal(x, 2), decimal(y, 2));
+    let two = |x: f64, y: f64| format!("{} {}", decimal(x, 2), decimal(y, 2));
+    let at = |at: &[f32; 2]| {
+        let [x, y] = view.in_world(*at);
+        two(x, y)
+    };
     for mark in marks.iter().take(MOST_MARKS) {
         let about = match &mark.form {
-            MarkForm::Line { from, to } => format!("line from {} to {}", at(*from), at(*to)),
+            MarkForm::Line { from, to } => format!("line from {} to {}", at(from), at(to)),
             MarkForm::Rect { center, half } => {
-                format!("rect at {} of the size {}", at(*center), at(half.map(|half| half * 2.0)))
+                format!("rect at {} of the size {}", at(center), {
+                    let [width, height] = half.map(|half| f64::from(half) * 2.0);
+                    two(width, height)
+                })
             }
             MarkForm::Circle { center, radius } => {
-                format!("circle at {} with the radius {}", at(*center), decimal(*radius, 2))
+                format!("circle at {} with the radius {}", at(center), decimal(*radius, 2))
             }
-            MarkForm::Text { center, text } => format!("text at {}: {text}", at(*center)),
+            MarkForm::Text { center, text } => format!("text at {}: {text}", at(center)),
         };
         let _ = writeln!(text, "  {about}");
     }
@@ -223,6 +237,16 @@ fn describe_sounds(text: &mut String, sounds: &Soundscape) {
     if !heard.is_empty() {
         let _ = writeln!(text, "Heard: {}", heard.join(", "));
     }
+    let effects = sounds.effects.iter().map(|(group, effects)| {
+        let amounts = [("dull", effects.dull), ("hall", effects.hall), ("echo", effects.echo)];
+        let on = amounts.into_iter().filter(|(_, amount)| *amount > 0.0);
+        let on: Vec<String> = on.map(|(name, at)| format!("{name} {}", decimal(at, 2))).collect();
+        format!("{group} ({})", on.join(", "))
+    });
+    let effects: Vec<String> = effects.collect();
+    if !effects.is_empty() {
+        let _ = writeln!(text, "Sound effects: {}", effects.join(", "));
+    }
 }
 
 /// All objects with the names of their components.
@@ -232,7 +256,8 @@ fn list(text: &mut String, objects: &[ObjectInfo], values: &[Watched]) {
         let values = values.iter().find(|values| values.object == object.id);
         let parts = values.map(|values| values.parts.iter().map(|(name, _)| name.as_str()));
         let parts: Vec<&str> = parts.into_iter().flatten().collect();
-        let _ = writeln!(text, "  {}: {}", label(object, objects), parts.join(", "));
+        let far = if object.far_away { " (far away)" } else { "" };
+        let _ = writeln!(text, "  {}{far}: {}", label(object, objects), parts.join(", "));
     }
     if objects.len() > MOST_OBJECTS {
         let rest = names_of(&objects[MOST_OBJECTS..], objects);
@@ -421,7 +446,11 @@ impl<'a> Opened<'a> {
     }
 
     /// The objects at some ticks of this range, beginning with the last one.
-    fn objects_between(&mut self, first: u32, last: u32) -> Result<Vec<Vec<ObjectInfo>>, String> {
+    fn objects_between(
+        &mut self,
+        first: u32,
+        last: u32,
+    ) -> Result<Vec<Arc<Vec<ObjectInfo>>>, String> {
         let mut ticks: Vec<u32> = (0..=PLACES_TO_LOOK)
             .rev()
             .map(|place| first + (last - first) * place / PLACES_TO_LOOK)
@@ -443,7 +472,7 @@ struct Followed {
 /// Finds an object in the first of these moments that has it. Of several that rules
 /// added with this name, it is the first one. If there never are several at once, it is
 /// whichever has the name, so that a player is followed from level to level.
-fn follow(moments: &[Vec<ObjectInfo>], wanted: &str) -> Result<Option<Followed>, String> {
+fn follow(moments: &[Arc<Vec<ObjectInfo>>], wanted: &str) -> Result<Option<Followed>, String> {
     let mut followed = None;
     let mut are_several = false;
     let mut matching = BTreeSet::new();
@@ -481,12 +510,13 @@ another one, give its id, which `look` tells.\n"
 }
 
 /// What to know about a name that was not the name of a single object all the time.
-fn who_was(named: &Named, moments: &[Vec<ObjectInfo>]) -> Option<String> {
+fn who_was(named: &Named, moments: &[Arc<Vec<ObjectInfo>>]) -> Option<String> {
     let Named { name, objects, most } = named;
     if objects.len() < 2 && *most < 2 {
         return None;
     }
-    let known = |id: u64| moments.iter().flatten().find(|object| object.id == id);
+    let known =
+        |id: u64| moments.iter().flat_map(|objects| objects.iter()).find(|object| object.id == id);
     let id = |id: u64| known(id).map_or_else(|| format!("{:?}", EntityId::from_bits(id)), id_of);
     let shown = objects.iter().take(MOST_OWNERS);
     let shown: Vec<String> =
@@ -505,13 +535,10 @@ fn who_was(named: &Named, moments: &[Vec<ObjectInfo>]) -> Option<String> {
     Some(text + ".\n")
 }
 
-fn not_found(moments: &[Vec<ObjectInfo>], wanted: &str, first: u32, last: u32) -> String {
-    let mut seen: Vec<ObjectInfo> = Vec::new();
-    for object in moments.iter().flatten() {
-        if !seen.iter().any(|known| id_of(known) == id_of(object)) {
-            seen.push(object.clone());
-        }
-    }
+fn not_found(moments: &[Arc<Vec<ObjectInfo>>], wanted: &str, first: u32, last: u32) -> String {
+    let mut ids = BTreeSet::new();
+    let all = moments.iter().flat_map(|objects| objects.iter());
+    let seen: Vec<ObjectInfo> = all.filter(|object| ids.insert(id_of(object))).cloned().collect();
     format!(
         "No `{wanted}` was found from tick {first} to {last}. There are: {}. Something that \
 was only there for a short time can be found with `look`, which tells its id.",
@@ -566,14 +593,15 @@ deterministic.\n",
 
 #[cfg(test)]
 mod tests {
-    use lindworm_link::Moment;
+    use lindworm_link::{Mark, Moment};
 
     use super::*;
     use crate::runs::Player;
 
     /// An object that rules added.
     fn added(id: u64, name: &str) -> ObjectInfo {
-        ObjectInfo { id, name: name.to_owned(), scene_id: None, part_of: None, parent: None }
+        let (name, scene_id, part_of, parent) = (name.to_owned(), None, None, None);
+        ObjectInfo { id, name, scene_id, part_of, parent, far_away: false }
     }
 
     #[test]
@@ -595,7 +623,7 @@ mod tests {
         // The last moment comes first. One Draugr is there in both.
         let end = vec![bat.clone(), added(2, "Draugr"), added(3, "Draugr")];
         let before = vec![bat, added(1, "Draugr"), added(2, "Draugr")];
-        let moments = [end, before];
+        let moments = [Arc::new(end), Arc::new(before)];
         let followed = |wanted: &str| follow(&moments, wanted).unwrap();
 
         let draugr = followed("Draugr").unwrap();
@@ -615,7 +643,7 @@ mod tests {
     #[test]
     fn a_name_can_go_from_one_object_to_the_next() {
         let player = ObjectInfo { scene_id: Some(0xAB), ..added(4, "Player") };
-        let moments = [vec![player], vec![added(2, "Player")]];
+        let moments = [Arc::new(vec![player]), Arc::new(vec![added(2, "Player")])];
         let followed = follow(&moments, "player").unwrap().unwrap();
         assert_eq!(followed.whose, Whose::Name("Player".to_owned()));
 
@@ -663,22 +691,27 @@ mod tests {
     #[test]
     fn what_rules_draw_is_told() {
         let mark = |form| Mark { color: [255; 4], form };
-        let mut marks = vec![
+        let marks = vec![
             mark(MarkForm::Line { from: [0.0, 1.0], to: [2.5, 1.0] }),
             mark(MarkForm::Rect { center: [1.0, 1.0], half: [2.0, 0.5] }),
             mark(MarkForm::Circle { center: [1.0, 1.0], radius: 3.0 }),
             mark(MarkForm::Text { center: [0.0, 0.0], text: "awake".to_owned() }),
         ];
+        let mut view = Scenery { marks, ..Scenery::default() };
         let mut text = String::new();
-        describe_marks(&mut text, &marks);
+        describe_marks(&mut text, &view);
         assert_eq!(
             text,
             "Drawn with world.debug:\n  line from 0 1 to 2.5 1\n  rect at 1 1 of the size 4 1\n  \
              circle at 1 1 with the radius 3\n  text at 0 0: awake\n"
         );
-        marks.extend(vec![marks[0].clone(); 30]);
-        describe_marks(&mut text, &marks);
+        view.marks.extend(vec![view.marks[0].clone(); 30]);
+        describe_marks(&mut text, &view);
         assert!(text.ends_with("  ... and 14 more\n"), "{text}");
+        view.origin = [1_000_000_000, 0];
+        text.clear();
+        describe_marks(&mut text, &view);
+        assert!(text.contains("line from 1000000000 1 to 1000000002.5 1\n"), "{text}");
     }
 
     #[test]

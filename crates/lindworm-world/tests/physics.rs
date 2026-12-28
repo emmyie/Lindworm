@@ -351,7 +351,9 @@ fn wild_numbers_do_not_end_the_game() {
             );
             world.collider[id].friction = if index == 1 { Fx::MAX } else { Fx::MIN };
             let to = wild.last().copied();
-            world.hinge.set(id, Hinge { to, at: vec2!(100, 100), spring: Fx::MAX });
+            world
+                .hinge
+                .set(id, Hinge { to, at: vec2!(100, 100), spring: Fx::MAX, ..Hinge::default() });
             wild.push(id);
         }
     }
@@ -360,7 +362,27 @@ fn wild_numbers_do_not_end_the_game() {
     // Two places can always be subtracted.
     let positions = wild.iter().map(|id| world.place[*id].position);
     let furthest = positions.map(|at| at.x.abs().max(at.y.abs())).max().unwrap();
-    assert!(furthest <= fx!(16000));
+    assert!(furthest <= fx!(1000000000));
+}
+
+#[test]
+fn a_body_says_once_that_it_stops_at_the_edge() {
+    let mut world = World::empty(0);
+    let far = loose(&mut world, "Far", vec2!(2000000000, 5), BOX);
+    let near = loose(&mut world, "Near", vec2!(999999999, 0), BOX);
+    world.body[near].velocity = vec2!(300, 0);
+    let mut lines = Vec::new();
+    for _ in 0..30 {
+        run(&mut world, 1);
+        lines.extend(world.log.lines().to_vec());
+    }
+    let told = |name: &str| {
+        format!(
+            "{name} stops a billion units away from the middle of the world. No body gets further."
+        )
+    };
+    assert_eq!(lines, [told("Far"), told("Near")]);
+    assert_eq!([far, near].map(|id| world.place[id].position.x), [fx!(1000000000); 2]);
 }
 
 #[test]
@@ -469,7 +491,7 @@ fn runs_repeat_exactly() {
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(600);
-    assert_eq!(end.hash(), 0xbd64_de6f_e3c1_3afa, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0xe0df_52a7_b01a_52af, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
@@ -493,5 +515,23 @@ fn bodies_inside_of_each_other_fall_together() {
     world.objects.get_mut(inner).unwrap().parent = Some(outer);
     run(&mut world, 60);
     assert!(world.place[outer].position.y < fx!(-4));
+    assert_close(world.place[inner].position.y, fx!(0), fx!(0.001));
+}
+
+/// Each place is inside of the one around it, so they are written from the outside in.
+#[test]
+fn bodies_three_deep_move_as_one() {
+    let mut world = World::empty(0);
+    fixed(&mut world, "Floor", vec2!(0, -1), BOX);
+    // The innermost one is the oldest, so its ID comes first.
+    let inner = loose(&mut world, "Inner", vec2!(3, 0), BOX);
+    let middle = loose(&mut world, "Middle", vec2!(3, 0), BOX);
+    let outer = loose(&mut world, "Outer", vec2!(0, 0), BOX);
+    world.objects.get_mut(inner).unwrap().parent = Some(middle);
+    world.objects.get_mut(middle).unwrap().parent = Some(outer);
+    run(&mut world, 60);
+    // The outer one lies on the floor, and the two others fall beside it.
+    assert_close(world.place[outer].position.y, fx!(0), fx!(0.05));
+    assert!(world.place[middle].position.y < fx!(-4));
     assert_close(world.place[inner].position.y, fx!(0), fx!(0.001));
 }

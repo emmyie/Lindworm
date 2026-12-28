@@ -470,6 +470,9 @@ impl Ui {
         let unit = inside.cut_right(self.text_width(number.unit, Style::Small));
         self.text(unit, number.unit, Style::Small, self.theme.faint);
         self.text(inside, number.text, Style::Body, self.theme.text);
+        if self.text_width(number.text, Style::Body) > inside.width {
+            self.tip(rect, number.text);
+        }
 
         if !self.drags(id, rect) {
             return None;

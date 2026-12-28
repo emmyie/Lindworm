@@ -38,7 +38,7 @@ impl Angle {
     /// Reads degrees such as `-22.5`. Reading what [`Angle`] prints gives exactly
     /// the same direction.
     pub fn parse(text: &str) -> Option<Angle> {
-        let degrees = i64::from(Fx::parse(text)?.raw());
+        let degrees = Fx::parse(text)?.raw();
         // Printing rounds down, so reading rounds up. A thousandth of a degree is
         // much finer than the steps of an angle.
         let thousandths = (degrees * 1000 + (1 << 15)).div_euclid(1 << 16);
@@ -62,7 +62,7 @@ impl Angle {
         // Quarters 1 and 3 read the table backwards, 2 and 3 are negative.
         let position = if quarter & 1 == 1 { 0x4000 - into_quarter } else { into_quarter };
         let value = quarter_sine(position);
-        Fx::from_raw(if quarter & 2 == 2 { -value } else { value })
+        Fx::from_raw(i64::from(if quarter & 2 == 2 { -value } else { value }))
     }
 
     pub fn cos(self) -> Fx {
@@ -145,7 +145,7 @@ mod tests {
     fn every_angle_is_close_to_the_real_sine() {
         for raw in 0..=u16::MAX {
             let expected = (f64::from(raw) / 65_536.0 * std::f64::consts::TAU).sin();
-            let actual = f64::from(Angle::from_raw(raw).sin().raw()) / 65_536.0;
+            let actual = f64::from(Angle::from_raw(raw).sin().raw() as i32) / 65_536.0;
             assert!(
                 (expected - actual).abs() < 0.000_03,
                 "angle {raw}: {actual}, expected {expected}"

@@ -9,7 +9,7 @@ use lindworm_sim::Fx;
 
 use crate::field::short;
 use crate::text::{escape, unescape};
-use crate::{Color, SceneError, Settings};
+use crate::{Color, FarObjects, FieldValue, Objects, SceneError, Settings, WhenFar};
 
 const HEADER: &str = "lindworm-game 1";
 
@@ -67,6 +67,28 @@ pub struct GameSettings {
     pub background: Color,
     /// Of a body in a scene that has no gravity of its own.
     pub gravity: Fx,
+    /// Whether physics may rest bodies that lie still, which saves a lot of time. Without it,
+    /// none does, whatever it says of itself.
+    pub sleeping: bool,
+    /// The most cores of the processor that the game uses, or 0 for all of them. Runs stay the
+    /// same with any number.
+    pub cores: i32,
+    /// The code of the language that the texts of the scenes are written in, such as `en`.
+    pub language: String,
+    /// What objects do far from all players, unless their component `far` says something else.
+    /// `AsGame` is the same as `Runs` here.
+    pub far: WhenFar,
+    /// For `RunsSlower`: rules see far objects every so many ticks.
+    pub far_every: i32,
+    /// How many screens around what a player sees still count as near.
+    pub far_screens: Fx,
+    /// In a level that is loaded in regions: whether its objects leave with them.
+    pub far_objects: FarObjects,
+    /// After how many ticks a region arrives that is wanted. The disk has that long.
+    pub load_ticks: i32,
+    /// For how many steps ways may be searched in one tick. Walkers who do not get theirs
+    /// wait for the next one. 0 is no limit.
+    pub way_steps: i32,
 }
 
 impl Default for GameSettings {
@@ -88,6 +110,15 @@ impl Default for GameSettings {
             smooth_pictures: false,
             background: Color::hex(0x14_16_1B),
             gravity: Fx::int(20),
+            sleeping: true,
+            cores: 0,
+            language: "en".to_owned(),
+            far: WhenFar::Runs,
+            far_every: 10,
+            far_screens: Fx::int(2),
+            far_objects: FarObjects::Stay,
+            load_ticks: 30,
+            way_steps: 50_000,
         }
     }
 }
@@ -144,7 +175,7 @@ impl GameSettings {
     }
 
     /// The name of every setting, and its value as it is in the file.
-    pub fn values(&self) -> [(&'static str, String); 16] {
+    pub fn values(&self) -> [(&'static str, String); 25] {
         let GameSettings {
             title,
             version,
@@ -162,6 +193,15 @@ impl GameSettings {
             smooth_pictures,
             background,
             gravity,
+            sleeping,
+            cores,
+            language,
+            far,
+            far_every,
+            far_screens,
+            far_objects,
+            load_ticks,
+            way_steps,
         } = self;
         [
             ("title", escape(title)),
@@ -180,6 +220,15 @@ impl GameSettings {
             ("smooth_pictures", smooth_pictures.to_string()),
             ("background", background.to_string()),
             ("gravity", short(gravity, Fx::parse)),
+            ("sleeping", sleeping.to_string()),
+            ("cores", cores.to_string()),
+            ("language", language.clone()),
+            ("far", far.to_text(&Objects::new())),
+            ("far_every", far_every.to_string()),
+            ("far_screens", short(far_screens, Fx::parse)),
+            ("far_objects", far_objects.to_text(&Objects::new())),
+            ("load_ticks", load_ticks.to_string()),
+            ("way_steps", way_steps.to_string()),
         ]
     }
 
@@ -213,10 +262,46 @@ impl GameSettings {
                 self.background = Color::parse(value).ok_or("expected a color such as `ffdf9a`")?;
             }
             "gravity" => self.gravity = Fx::parse(value).ok_or("expected a number")?,
+            "sleeping" => self.sleeping = read_switch(value)?,
+            "cores" => self.cores = read_cores(value)?,
+            "language" if is_code(value) => self.language = value.to_owned(),
+            "language" => return Err("expected the code of a language such as `en`"),
+            "far" => {
+                let does = WhenFar::from_text(value, &Objects::new());
+                self.far = does.ok_or("expected Rests, Runs or RunsSlower")?;
+            }
+            "far_every" => {
+                let every = value.parse().ok().filter(|every| *every >= 1);
+                self.far_every = every.ok_or("expected a whole number from 1 on")?;
+            }
+            "far_screens" => {
+                let screens = Fx::parse(value).filter(|screens| *screens >= Fx::ZERO);
+                self.far_screens = screens.ok_or("expected a number from 0 on")?;
+            }
+            "far_objects" => {
+                let does = FarObjects::from_text(value, &Objects::new());
+                self.far_objects = does.ok_or("expected Stay or Leave")?;
+            }
+            "load_ticks" => {
+                let ticks = value.parse().ok().filter(|ticks| *ticks >= 0);
+                self.load_ticks = ticks.ok_or("expected a whole number from 0 on")?;
+            }
+            "way_steps" => {
+                let steps = value.parse().ok().filter(|steps| *steps >= 0);
+                self.way_steps = steps.ok_or("expected a whole number from 0 on")?;
+            }
             _ => return Err("there is no such setting"),
         }
         Ok(())
     }
+}
+
+/// Whether a text can be the code of a language, such as `pt-BR`. It is also the name of a
+/// file.
+pub fn is_code(text: &str) -> bool {
+    let is_part =
+        |part: &str| !part.is_empty() && part.bytes().all(|letter| letter.is_ascii_alphanumeric());
+    text.split('-').all(is_part)
 }
 
 fn read_switch(text: &str) -> Result<bool, &'static str> {
@@ -226,6 +311,11 @@ fn read_switch(text: &str) -> Result<bool, &'static str> {
 fn read_cap(text: &str) -> Result<i32, &'static str> {
     let cap = text.parse().ok().filter(|cap| (0..=Settings::MOST_FPS).contains(cap));
     cap.ok_or("expected a whole number from 0 to 1000")
+}
+
+fn read_cores(text: &str) -> Result<i32, &'static str> {
+    let cores = text.parse().ok().filter(|cores| *cores >= 0);
+    cores.ok_or("expected a whole number from 0 on")
 }
 
 fn read_rows(text: &str) -> Result<i32, &'static str> {
@@ -275,6 +365,15 @@ mod tests {
             smooth_pictures: true,
             background: Color([1, 2, 3, 4]),
             gravity: fx!(-9.8),
+            sleeping: false,
+            cores: 2,
+            language: "pt-BR".to_owned(),
+            far: WhenFar::RunsSlower,
+            far_every: 30,
+            far_screens: fx!(1.5),
+            far_objects: FarObjects::Leave,
+            load_ticks: 0,
+            way_steps: 123,
         }
     }
 
@@ -299,8 +398,17 @@ mod tests {
             "gravity",
             "fps_cap 1001",
             "fps_cap -1",
+            "far Sleeps",
+            "far_every 0",
+            "far_screens -1",
+            "far_objects Gone",
+            "load_ticks -1",
+            "cores -1",
+            "sleeping never",
             "resolution -1",
             "background_fps_cap none",
+            "language",
+            "language ../en",
         ] {
             let problem = GameSettings::parse(&format!("{HEADER}\n\n{line}\n")).unwrap_err();
             assert_eq!(problem.line, 3, "{line}");

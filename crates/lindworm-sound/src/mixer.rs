@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
-use crate::Clip;
 use crate::clip::{Frame, Frames};
+use crate::effects::Bus;
+use crate::{Clip, Effects};
 
 /// How many frames the mixer makes for one second.
 pub const RATE: u32 = 48_000;
@@ -39,6 +41,8 @@ pub struct Start {
     pub age: f32,
     /// How many seconds it takes until it is as loud as it should be.
     pub fade: f32,
+    /// Which group of sounds it belongs to, for the effects of [`Mixer::set_effects`].
+    pub bus: u32,
 }
 
 /// Plays many sounds at once.
@@ -46,6 +50,10 @@ pub struct Start {
 pub struct Mixer {
     /// The oldest one comes first.
     voices: Vec<Voice>,
+    /// The groups of sounds that something happens to on their way out.
+    buses: BTreeMap<u32, Bus>,
+    /// Where the sounds of one of them come together.
+    together: Vec<Frame>,
 }
 
 struct Voice {
@@ -66,6 +74,7 @@ struct Voice {
     fade: f32,
     fade_step: f32,
     repeats: bool,
+    bus: u32,
 }
 
 /// How loud each channel of a clip is on the left and on the right side.
@@ -99,6 +108,7 @@ impl Mixer {
             fade: if start.fade > 0.0 { 0.0 } else { 1.0 },
             fade_step,
             repeats: start.repeats,
+            bus: start.bus,
         });
     }
 
@@ -134,10 +144,38 @@ impl Mixer {
         self.voices.iter().any(|voice| voice.number == number)
     }
 
+    /// Sets what happens to the sounds of a bus, from now on. A change takes a moment, so
+    /// that nothing clicks.
+    pub fn set_effects(&mut self, bus: u32, effects: Effects) {
+        match self.buses.get_mut(&bus) {
+            Some(known) => known.want(effects),
+            None if !effects.is_plain() => {
+                self.buses.insert(bus, Bus::new(effects));
+            }
+            None => {}
+        }
+    }
+
     /// Makes the next frames.
     pub fn fill(&mut self, frames: &mut [Frame]) {
         frames.fill(Frame::default());
-        self.voices.retain_mut(|voice| frames.iter_mut().all(|frame| voice.add(frame)));
+        let Mixer { voices, buses, together } = self;
+        // What nothing happens to goes straight into the mix.
+        voices.retain_mut(|voice| {
+            buses.contains_key(&voice.bus) || frames.iter_mut().all(|frame| voice.add(frame))
+        });
+        for (number, bus) in buses.iter_mut() {
+            together.clear();
+            together.resize(frames.len(), Frame::default());
+            voices.retain_mut(|voice| {
+                voice.bus != *number || together.iter_mut().all(|frame| voice.add(frame))
+            });
+            bus.process(together);
+            for (mixed, frame) in frames.iter_mut().zip(together.iter()) {
+                *mixed = [mixed[0] + frame[0], mixed[1] + frame[1]];
+            }
+        }
+        buses.retain(|_, bus| !bus.is_done());
         for sample in frames.as_flattened_mut() {
             *sample = soften(*sample);
         }
@@ -212,7 +250,7 @@ mod tests {
     use super::*;
 
     const PLAIN: Tone = Tone { volume: 1.0, pan: 0.0, pitch: 1.0 };
-    const ONCE: Start = Start { repeats: false, age: 0.0, fade: 0.0 };
+    const ONCE: Start = Start { repeats: false, age: 0.0, fade: 0.0, bus: 0 };
 
     /// A sound with these samples, for one or two channels.
     fn clip(channels: u8, samples: &[i16]) -> Arc<Clip> {
@@ -278,7 +316,7 @@ mod tests {
     #[test]
     fn a_loop_goes_on_until_it_fades_out() {
         let mut mixer = Mixer::default();
-        let start = Start { repeats: true, age: 1.0, fade: 0.0 };
+        let start = Start { repeats: true, age: 1.0, ..ONCE };
         mixer.start(1, &clip(2, &[16384; 14]), PLAIN, start);
         assert!(fill(&mut mixer, 1000).iter().all(|[left, _]| close(*left, 0.5)));
         mixer.stop(1, 0.1);
@@ -317,6 +355,44 @@ mod tests {
         assert!(once.eq(1200 - MOST_ONCE as u64..1200), "the newest of the others are there");
         fill(&mut mixer, 1000);
         assert_eq!(mixer.voices.len(), 201, "only what repeats goes on");
+    }
+
+    #[test]
+    fn effects_change_only_the_sounds_of_their_bus() {
+        let mut mixer = Mixer::default();
+        let start = Start { repeats: true, ..ONCE };
+        // As high as a tone can be.
+        mixer.start(1, &clip(2, &[8192, 8192, -8192, -8192]), PLAIN, start);
+        mixer.start(2, &clip(2, &[4096; 2]), PLAIN, Start { bus: 1, ..start });
+        mixer.set_effects(0, Effects::default());
+        mixer.set_effects(1, Effects { dull: 1.0, ..Effects::default() });
+        fill(&mut mixer, 48_000);
+        let frames = fill(&mut mixer, 1000);
+        // The high tone is as before, and the low one comes through the filter.
+        let [high, low] = [frames[500][0] - frames[501][0], frames[500][0] + frames[501][0]];
+        assert!(close(high.abs(), 0.5) && close(low, 0.25), "{high} {low}");
+        mixer.set_effects(0, Effects { dull: 1.0, ..Effects::default() });
+        fill(&mut mixer, 48_000);
+        let frames = fill(&mut mixer, 1000);
+        assert!(close(frames[500][0], 0.125), "{}", frames[500][0]);
+    }
+
+    #[test]
+    fn an_echo_is_heard_after_its_sound_has_ended() {
+        let mut mixer = Mixer::default();
+        mixer.set_effects(3, Effects { echo: 1.0, echo_after: 0.1, ..Effects::default() });
+        fill(&mut mixer, 48_000);
+        mixer.start(1, &clip(2, &[16384; 200]), PLAIN, Start { bus: 3, ..ONCE });
+        let first = fill(&mut mixer, 2400);
+        assert!(!mixer.is_playing(1));
+        let later = fill(&mut mixer, 4800);
+        assert!(close(first[2000][0], 0.0) && later[2400 + 50][0] > 0.2, "{}", later[2450][0]);
+        // Without the effect, its bus goes away once nothing rings in it.
+        mixer.set_effects(3, Effects::default());
+        for _ in 0..30 {
+            fill(&mut mixer, 48_000);
+        }
+        assert!(mixer.buses.is_empty());
     }
 
     #[test]

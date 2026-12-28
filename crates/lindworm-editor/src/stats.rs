@@ -223,7 +223,7 @@ impl Stats {
         let kept = bytes(last.kept);
         for (name, text, of, limits) in [
             ("Make the picture", String::new(), (|work| work.picture) as fn(&Work) -> u32, PICTURE),
-            ("Send it", bytes(last.bytes.into()), |work| work.sending, PICTURE),
+            ("Send it", bytes(last.bytes), |work| work.sending, PICTURE),
             ("Keep it for later", kept, |work| work.keeping, RULES),
         ] {
             let times = self.works.iter().map(|work| Duration::from_nanos(of(work).into()));

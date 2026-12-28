@@ -1,5 +1,5 @@
 use alloc::borrow::ToOwned;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -8,7 +8,7 @@ use lindworm_sim::Fx;
 
 use crate::field::short;
 use crate::rebuild::Rebuild;
-use crate::{Joints, SceneError, Swap, TICKS_PER_SECOND, TileForm, TileKind};
+use crate::{Color, Grid, Joints, SceneError, Swap, TICKS_PER_SECOND, TileForm, TileKind};
 
 const HEADER: &str = "lindworm-frames 1";
 
@@ -49,12 +49,25 @@ pub struct Sheet {
     /// Blends the pixels of drawn or painted pictures. Without a word about it, the
     /// picture is as the [settings of the game](crate::GameSettings) say.
     pub smooth: Option<bool>,
+    /// A picture that is drawn smaller than it is shows single pixels of it then, and not the
+    /// mean of those next to each other.
+    pub sharp_when_small: bool,
+    /// Tiles that stay visible on a map that is drawn far out, where a pixel of the screen
+    /// stands for many cells, such as those of a road.
+    pub important: BTreeSet<i32>,
+    /// The colors of tiles on a map that is drawn far out, instead of the mean of their pixels.
+    pub map_colors: BTreeMap<i32, Color>,
     /// How many pixels at each side of a frame keep their shape when a sprite with it gets
     /// larger, such as the corners of a panel. Only what is between them is stretched. With 0,
     /// all of it is.
     pub edge: i32,
     /// How wide such a side is in the world.
     pub edge_size: Fx,
+    /// How the cells of a map with these tiles lie next to each other.
+    pub grid: Grid,
+    /// The part of every tile that lies in its cell. The rest sticks out over the cells around
+    /// it, such as the top of a tree. Without it, that is the whole tile.
+    pub ground: Option<Ground>,
     pub clips: Vec<Clip>,
     /// The solid part of each tile that has one, by its number.
     pub forms: BTreeMap<i32, TileForm>,
@@ -62,6 +75,15 @@ pub struct Sheet {
     pub motions: Vec<TileMotion>,
     /// Tiles that choose their own edges.
     pub kinds: Vec<TileKind>,
+}
+
+/// A part of a tile in pixels, counted from its lower left corner.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ground {
+    pub left: i32,
+    pub bottom: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 /// Tiles of which each shows several frames, one after the other. All that are the same do it
@@ -102,17 +124,38 @@ impl Clip {
     }
 }
 
+impl Ground {
+    /// More pixels than a tile has.
+    pub const MOST: i32 = 1 << 16;
+
+    /// Four numbers: the left edge, the lower edge, the width and the height.
+    pub fn parse(text: &str) -> Option<Ground> {
+        let mut numbers = text.split(' ').map(|word| word.parse::<i32>().ok());
+        let mut next =
+            |least: i32| numbers.next()?.filter(|number| (least..=Ground::MOST).contains(number));
+        let (left, bottom) = (next(-Ground::MOST)?, next(-Ground::MOST)?);
+        let (width, height) = (next(1)?, next(1)?);
+        numbers.next().is_none().then_some(Ground { left, bottom, width, height })
+    }
+}
+
 impl Rebuild for Sheet {
     fn rebuilt(&self) -> Sheet {
         let Sheet { picture, columns, rows, smooth, edge, edge_size, clips, .. } = self;
-        let Sheet { forms, motions, kinds, .. } = self;
+        let Sheet { grid, ground, forms, motions, kinds, sharp_when_small, .. } = self;
+        let Sheet { important, map_colors, .. } = self;
         Sheet {
             picture: picture.clone(),
             columns: *columns,
             rows: *rows,
             smooth: *smooth,
+            sharp_when_small: *sharp_when_small,
+            important: important.clone(),
+            map_colors: map_colors.clone(),
             edge: *edge,
             edge_size: *edge_size,
+            grid: *grid,
+            ground: *ground,
             clips: clips.clone(),
             forms: forms.clone(),
             motions: motions.clone(),
@@ -122,8 +165,8 @@ impl Rebuild for Sheet {
 }
 
 impl Sheet {
-    /// The most columns or rows.
-    pub const MOST: i32 = 64;
+    /// The most columns or rows, so that the number of every tile fits into a cell of a map.
+    pub const MOST: i32 = 16_383;
 
     /// How wide the sides of a picture with an edge are at first.
     pub const EDGE_SIZE: Fx = Fx::ratio(1, 2);
@@ -136,8 +179,13 @@ impl Sheet {
             columns: 1,
             rows: 1,
             smooth: None,
+            sharp_when_small: false,
+            important: BTreeSet::new(),
+            map_colors: BTreeMap::new(),
             edge: 0,
             edge_size: Sheet::EDGE_SIZE,
+            grid: Grid::Square,
+            ground: None,
             clips: Vec::new(),
             forms: BTreeMap::new(),
             motions: Vec::new(),
@@ -178,9 +226,12 @@ impl Sheet {
     pub(crate) fn swaps(&self, ticks: u32) -> Vec<Swap> {
         let swap = |motion: &TileMotion| {
             let TileMotion { first, last, frames, step, speed } = *motion;
-            let passed = i64::from(speed.max(Fx::ZERO).raw()) * i64::from(ticks);
-            let passed = passed / i64::from(Fx::ONE.raw()) / i64::from(TICKS_PER_SECOND);
-            let by = (passed % i64::from(frames.max(1))) as i32 * step;
+            let passed = i128::from(speed.max(Fx::ZERO).raw()) * i128::from(ticks);
+            let passed = passed / i128::from(Fx::ONE.raw()) / i128::from(TICKS_PER_SECOND);
+            // In i128 and cut to what fits in the number of a tile: a step too large looks
+            // strange and does not stop the run.
+            let by = (passed % i128::from(frames.max(1))) * i128::from(step);
+            let by = by.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32;
             Swap { first, last, by }
         };
         self.motions.iter().map(swap).filter(|swap| swap.by != 0).collect()
@@ -227,11 +278,20 @@ impl Sheet {
         if let Some(smooth) = self.smooth {
             lines.push(format!("smooth {smooth}"));
         }
+        if self.sharp_when_small {
+            lines.push("sharp_when_small true".to_owned());
+        }
         if self.edge != 0 {
             lines.push(format!("edge {}", self.edge));
         }
         if self.edge_size != Sheet::EDGE_SIZE {
             lines.push(format!("edge_size {}", short(&self.edge_size, Fx::parse)));
+        }
+        if self.grid != Grid::Square {
+            lines.push(format!("grid {}", self.grid.name()));
+        }
+        if let Some(Ground { left, bottom, width, height }) = self.ground {
+            lines.push(format!("ground {left} {bottom} {width} {height}"));
         }
         for form in TileForm::all() {
             let tiles = self.forms.iter().filter(|(_, other)| **other == form);
@@ -239,6 +299,22 @@ impl Sheet {
             if !tiles.is_empty() {
                 lines.push(format!("solid {}{tiles}", form.name()));
             }
+        }
+        if !self.important.is_empty() {
+            lines.push(format!("important{}", ranges(self.important.iter().copied())));
+        }
+        let mut colors: Vec<Color> = Vec::new();
+        for color in self.map_colors.values() {
+            if !colors.contains(color) {
+                colors.push(*color);
+            }
+        }
+        for color in colors {
+            let tiles = self.map_colors.iter().filter(|(_, other)| **other == color);
+            let tiles = ranges(tiles.map(|(number, _)| *number));
+            let [red, green, blue, alpha] = color.0;
+            let alpha = if alpha == 255 { String::new() } else { format!("{alpha:02x}") };
+            lines.push(format!("map_color {red:02x}{green:02x}{blue:02x}{alpha}{tiles}"));
         }
         for motion in &self.motions {
             let TileMotion { first, last, frames, step, speed } = motion;
@@ -275,6 +351,7 @@ impl Sheet {
             (0, "columns") => self.columns = side(rest)?,
             (0, "rows") => self.rows = side(rest)?,
             (0, "smooth") => self.smooth = Some(switch(rest)?),
+            (0, "sharp_when_small") => self.sharp_when_small = switch(rest)?,
             (0, "edge") => {
                 let edge = rest.parse().ok().filter(|edge| (0..=1024).contains(edge));
                 self.edge = edge.ok_or("expected a number of pixels up to 1024")?;
@@ -282,6 +359,16 @@ impl Sheet {
             (0, "edge_size") => {
                 let size = Fx::parse(rest).filter(|size| *size >= Fx::ZERO);
                 self.edge_size = size.ok_or("expected how wide the edge is")?;
+            }
+            (0, "grid") => {
+                self.grid = Grid::named(rest).ok_or(
+                    "expected `square`, `hexagon-rows`, `hexagon-columns`, `isometric` or \
+                     `isometric-rows`",
+                )?;
+            }
+            (0, "ground") => {
+                let ground = Ground::parse(rest);
+                self.ground = Some(ground.ok_or("expected four numbers of pixels")?);
             }
             (0, "animation") if self.clip(rest).is_some() => {
                 return Err("the picture already has an animation with this name");
@@ -293,6 +380,13 @@ impl Sheet {
             }
             (0, "animation") => self.clips.push(Clip::new(rest, 0, 0)),
             (0, "solid") => self.read_solid(rest)?,
+            (0, "important") => self.important.extend(frames(rest)?),
+            (0, "map_color") => {
+                let (color, tiles) =
+                    rest.split_once(' ').ok_or("expected a color and its tiles")?;
+                let color = Color::parse(color).ok_or("expected a color such as ff8800")?;
+                self.map_colors.extend(frames(tiles)?.into_iter().map(|number| (number, color)));
+            }
             (0, "moving") => self.motions.push(motion(rest)?),
             (0, "kind") if self.kind(rest).is_some() => {
                 return Err("the picture already has a kind of tiles with this name");
@@ -306,8 +400,8 @@ impl Sheet {
                 self.kinds.push(TileKind { name: rest.to_owned(), tiles: Vec::new() });
             }
             (0, _) => {
-                return Err("expected `columns`, `rows`, `smooth`, `edge`, `edge_size`, \
-                            `animation`, `solid`, `moving` or `kind`");
+                return Err("expected `columns`, `rows`, `smooth`, `edge`, `edge_size`, `grid`, \
+                            `ground`, `animation`, `solid`, `moving` or `kind`");
             }
             (2, "tile") => {
                 let kind = self.kinds.last_mut().ok_or("expected a `kind` first")?;
@@ -345,14 +439,19 @@ impl Sheet {
     fn read_solid(&mut self, text: &str) -> Result<(), &'static str> {
         let (name, tiles) = text.split_once(' ').ok_or("expected a form and its tiles")?;
         let form = TileForm::named(name).ok_or("there is no solid form with this name")?;
-        for tiles in tiles.split_whitespace() {
-            let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
-            for number in frame(first)?..=frame(last)? {
-                self.forms.insert(number, form);
-            }
-        }
+        self.forms.extend(frames(tiles)?.into_iter().map(|number| (number, form)));
         Ok(())
     }
+}
+
+/// Tiles such as `0-3 7`.
+fn frames(text: &str) -> Result<Vec<i32>, &'static str> {
+    let mut found = Vec::new();
+    for tiles in text.split_whitespace() {
+        let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
+        found.extend(frame(first)?..=frame(last)?);
+    }
+    Ok(found)
 }
 
 /// Numbers from the lowest to the highest, with a space before each, such as
@@ -388,14 +487,15 @@ fn motion(text: &str) -> Result<TileMotion, &'static str> {
     };
     let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
     let (first, last, step) = (frame(first)?, frame(last)?, frame(step)?);
-    let frames = frames.parse().ok().filter(|frames| (1..=4096).contains(frames));
+    let frames =
+        frames.parse().ok().filter(|frames| (1..=Sheet::MOST * Sheet::MOST).contains(frames));
     let speed = Fx::parse(speed).filter(|speed| *speed >= Fx::ZERO).ok_or(EXPECTED)?;
     Ok(TileMotion { first, last, frames: frames.ok_or(EXPECTED)?, step, speed })
 }
 
 fn side(text: &str) -> Result<i32, &'static str> {
     let count = text.parse().ok().filter(|count| (1..=Sheet::MOST).contains(count));
-    count.ok_or("expected a number from 1 to 64")
+    count.ok_or("expected a number from 1 to 16383")
 }
 
 fn frame(text: &str) -> Result<i32, &'static str> {
@@ -422,6 +522,9 @@ edge 5
 edge_size 0.25
 solid full 0-3 7
 solid bottom-right 9
+important 12-14
+map_color ff8800 2 5
+map_color 00000080 6
 
 animation flow
   frames 20 23
@@ -440,6 +543,8 @@ kind water
         assert_eq!(sheet.kind_of(20).map(|kind| kind.name.as_str()), Some("water"));
         let corner = sheet.kind("wall").and_then(|kind| kind.joints(0)).unwrap();
         assert!(corner.has([1, -1]) && !corner.has([-1, 0]));
+        assert_eq!(sheet.important, BTreeSet::from([12, 13, 14]));
+        assert_eq!(sheet.map_colors.get(&5), Some(&Color::hex(0xff_8800)));
     }
 
     #[test]
@@ -457,5 +562,16 @@ kind water
             let error = Sheet::parse("land.png", &format!("lindworm-frames 1\n{line}\n"));
             assert_eq!(error.unwrap_err().problem, problem, "{line}");
         }
+    }
+
+    /// A motion whose step is too large is cut to what fits in the number of a
+    /// tile, rather than overflowing when the swaps are made.
+    #[test]
+    fn a_step_too_large_is_cut() {
+        let text = "lindworm-frames 1\n\nmoving 0-1 frames 268402689 step 268402688 speed 60\n";
+        let sheet = Sheet::parse("land.png", text).unwrap();
+        let swaps = sheet.swaps(200_000_000);
+        assert_eq!(swaps.len(), 1);
+        assert_eq!(swaps[0].by, i32::MAX);
     }
 }

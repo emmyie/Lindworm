@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use crate::{StateHash, StateHasher};
+use crate::{StateHash, StateHasher, Watch};
 
 /// What a system may know about the current tick.
 pub struct Tick<'a, I> {
@@ -45,6 +45,13 @@ pub trait Game: Clone + StateHash + 'static {
     /// game without any can leave this as it is.
     fn rebuilt(&self) -> Self {
         self.clone()
+    }
+
+    /// Makes this the same as `now`, and keeps `watch` for the next time. A game with many
+    /// objects can copy only what changed since then, see [`Table::follow`](crate::Table::follow).
+    fn follow(&mut self, now: &mut Self, watch: &Watch) {
+        let _ = watch;
+        self.clone_from(now);
     }
 
     /// Roughly how much memory a copy of the state takes. Whoever keeps many copies keeps
@@ -127,5 +134,54 @@ impl<G: Game> Sim<G> {
         self.tick.hash_into(&mut hasher);
         self.game.hash_into(&mut hasher);
         hasher.finish()
+    }
+}
+
+/// A game as it was before its last tick, for whoever needs both states in every tick. After
+/// the first time, it only copies what changed, so it hardly takes any time.
+///
+/// ```
+/// # use lindworm_sim::{Before, Game, Sim, System, hash_fields};
+/// # #[derive(Clone)]
+/// # struct Tally { total: u32 }
+/// # hash_fields!(Tally { total });
+/// # impl Game for Tally {
+/// #     type Input = ();
+/// #     type Start = ();
+/// #     const NAME: &'static str = "tally";
+/// #     const PLAYERS: u32 = 0;
+/// #     const SYSTEMS: &'static [System<Tally>] =
+/// #         &[System { name: "add", run: |game, _| game.total += 1 }];
+/// #     fn new(_: u64, _: &()) -> Tally { Tally { total: 0 } }
+/// # }
+/// let mut now = Sim::<Tally>::new(0, &());
+/// let mut before = Before::new(&mut now);
+/// for _ in 0..10 {
+///     before.follow(&mut now);
+///     now.step(&[]);
+/// }
+/// assert_eq!((before.sim().tick(), now.tick()), (9, 10));
+/// ```
+pub struct Before<G> {
+    watch: Watch,
+    /// Nobody else can change it, because then it would miss what it does not copy.
+    sim: Sim<G>,
+}
+
+impl<G: Game> Before<G> {
+    pub fn new(now: &mut Sim<G>) -> Before<G> {
+        let mut before = Before { watch: Watch::default(), sim: now.clone() };
+        before.follow(now);
+        before
+    }
+
+    /// Becomes the same as `now`. That can also be another run than the last time.
+    pub fn follow(&mut self, now: &mut Sim<G>) {
+        self.sim.tick = now.tick;
+        self.sim.game.follow(&mut now.game, &self.watch);
+    }
+
+    pub fn sim(&self) -> &Sim<G> {
+        &self.sim
     }
 }

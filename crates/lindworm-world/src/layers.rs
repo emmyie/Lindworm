@@ -74,18 +74,23 @@ impl FieldValue for Layers {
     }
 }
 
-/// What a collider is, and what it meets.
-#[derive(Clone, Default)]
-pub struct Meets {
-    pub layers: Layers,
-    pub meets: Layers,
+/// What a collider or a map is, and what it meets.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Meets<'a> {
+    pub layers: &'a Layers,
+    pub meets: &'a Layers,
 }
 
-impl Meets {
+impl Meets<'_> {
+    /// Whether it says nothing about any layer. Two of these always notice each other.
+    pub fn is_plain(self) -> bool {
+        self.layers.is_empty() && self.meets.is_empty()
+    }
+
     /// Whether two colliders notice each other. Both have to look for the other one, so that
     /// a shot that only meets enemies passes a player who meets everything.
-    pub fn agree(&self, other: &Meets) -> bool {
-        self.meets.find(&other.layers) && other.meets.find(&self.layers)
+    pub fn agree(self, other: Meets) -> bool {
+        self.meets.find(other.layers) && other.meets.find(self.layers)
     }
 }
 
@@ -105,7 +110,7 @@ mod tests {
 
     #[test]
     fn both_have_to_look_for_the_other() {
-        let new = |layers: &str, meets: &str| Meets { layers: layers.into(), meets: meets.into() };
+        let new = |layers: &str, meets: &str| [layers, meets].map(Layers::from);
         for (one, other, agree) in [
             (new("", ""), new("", ""), true),
             (new("player", ""), new("enemy", ""), true),
@@ -115,7 +120,9 @@ mod tests {
             (new("shot", "enemy"), new("enemy", "player"), false),
             (new("ghost", "player"), new("player", "ghost, wall"), true),
         ] {
-            assert_eq!((one.agree(&other), other.agree(&one)), (agree, agree));
+            let [one, other] = [&one, &other].map(|[layers, meets]| Meets { layers, meets });
+            assert_eq!((one.agree(other), other.agree(one)), (agree, agree));
+            assert!(agree || !one.is_plain() || !other.is_plain());
         }
     }
 }

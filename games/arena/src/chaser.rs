@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, player, wall, words};
+use crate::{World, player, words};
 
 const COLOR: Color = Color::hex(0xFF5D5D);
 const KNOCKBACK: Fx = fx!(9);
@@ -17,28 +17,20 @@ pub struct Hit {
     pub is_lucky: bool,
 }
 
-/// Runs after the closest player, and around walls and rocks. The waves add these while the game
-/// runs.
+/// Runs after the closest player. Its pathfinder takes it around walls and rocks, and past
+/// the others. The waves add these while the game runs.
 #[derive(Component)]
 pub struct Chaser {
     /// Units per second.
     #[default(5)]
     #[range(0..=20)]
     pub speed: Fx,
-    /// How quickly it reaches that speed. Low values make wide turns.
-    #[default(5)]
-    #[range(1..=60)]
-    pub grip: Fx,
     /// How much damage it can take.
     #[default(16)]
     pub health: i32,
     /// Runs until it can steer again.
     #[hidden]
     pub stunned: Timer,
-    /// How often it changed the side on which it goes around walls. All begin with the
-    /// same side.
-    #[hidden]
-    pub turns: i32,
 }
 
 pub fn update(world: &mut World) {
@@ -46,7 +38,7 @@ pub fn update(world: &mut World) {
     for id in world.chaser.ids() {
         let chaser = &mut world.chaser[id];
         chaser.stunned.run();
-        let (speed, grip) = (chaser.speed, chaser.grip);
+        let speed = chaser.speed;
         let is_stunned = chaser.stunned.is_running();
         world.animation[id].play(if is_stunned { "hurt" } else { "hop" });
         // It lands. With so many of them, only those close to the view are heard.
@@ -62,37 +54,22 @@ pub fn update(world: &mut World) {
         }
 
         let position = world.place[id].position;
-        let target = player::closest(world, position).filter(|_| !is_stunned);
-        let way = target.map_or(Vec2::ZERO, |target| target - position);
-        let way = way.normalized_or(Vec2::ZERO);
-        let way = go_around(world, id, way);
-        if shows_ways {
-            world.debug.line(position, position + way * fx!(2), COLOR);
+        let target = player::closest(world, position);
+        let pathfinder = &mut world.pathfinder[id];
+        match target {
+            Some(target) => pathfinder.to = Some(target),
+            None => pathfinder.rest(),
         }
-        let wanted = way * speed;
-        let velocity = &mut world.body[id].velocity;
-        *velocity += (wanted - *velocity) * (grip * STEP);
+        // A stunned one only slides where it was pushed.
+        pathfinder.speed = if is_stunned { Fx::ZERO } else { speed };
+        if shows_ways {
+            let mut from = position;
+            for corner in world.pathfinder[id].route() {
+                world.debug.line(from, corner, COLOR);
+                from = corner;
+            }
+        }
     }
-}
-
-/// The way to the player, or along what is in between.
-fn go_around(world: &mut World, id: EntityId, way: Vec2) -> Vec2 {
-    let turns = most_turns(world, id);
-    let Some(along) = wall::way_around(world, id, way, turns % 2 != 0) else { return way };
-    world.chaser[id].turns = turns;
-    if along.dot(way) >= fx!(-0.5) {
-        return along;
-    }
-    // It would go back, as in a corner between a rock and a wall. The other side is better.
-    world.chaser[id].turns += 1;
-    wall::way_around(world, id, way, turns % 2 == 0).unwrap_or(way)
-}
-
-/// Those that touch at a wall go the same way, or they would block each other. The one that
-/// turned most often knows best which way leads out.
-fn most_turns(world: &World, id: EntityId) -> i32 {
-    let others = world.touches.of(id).filter_map(|touch| world.chaser.get(touch.other));
-    others.map(|other| other.turns).fold(world.chaser[id].turns, i32::max)
 }
 
 /// A bullet hit it.

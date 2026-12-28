@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
-use lindworm_sound::{Clip, Mixer, RATE, Start, Tone};
+use lindworm_sound::{Clip, Effects, Mixer, RATE, Start, Tone};
 
 #[cfg_attr(target_os = "windows", path = "windows.rs")]
 #[cfg_attr(not(target_os = "windows"), path = "linux.rs")]
@@ -44,6 +44,11 @@ impl Speakers {
     pub fn start(&mut self, number: u64, sound: &Sound, tone: Tone, start: Start) -> bool {
         lock(&self.mixer).start(number, sound, tone, start);
         true
+    }
+
+    /// Sets what happens to the sounds of a bus, from now on.
+    pub fn set_effects(&mut self, bus: u32, effects: Effects) {
+        lock(&self.mixer).set_effects(bus, effects);
     }
 
     pub fn change(&mut self, number: u64, tone: Tone) {

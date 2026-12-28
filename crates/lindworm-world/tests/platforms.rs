@@ -576,5 +576,5 @@ fn runs_with_lifts_repeat_exactly() {
     check_independent(history.recording()).unwrap();
     check_rebuild(history.recording(), 7).unwrap();
     let end = history.at(600);
-    assert_eq!(end.hash(), 0xdc5b_879f_0098_d001, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0x7bf7_e7af_3e4e_c488, "{:#x}", end.hash());
 }

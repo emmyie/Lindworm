@@ -6,7 +6,7 @@ mod mixed;
 #[cfg(target_family = "wasm")]
 mod web;
 
-pub use lindworm_sound::{Start, Tone};
+pub use lindworm_sound::{Effects, Start, Tone};
 #[cfg(not(target_family = "wasm"))]
 pub use mixed::{Sound, Speakers, read};
 #[cfg(target_family = "wasm")]

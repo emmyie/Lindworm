@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Button, EntityId, Entry, Fx, Game, Pad, Picture, Place, Project, Scene, Shape, Sim, Text, Tick,
-    Vec2, fx, vec2,
+    Actions, Button, EntityId, Entry, Fx, Game, Pad, Picture, Place, Project, Scene, Shape, Sim,
+    Text, Tick, Vec2, fx, vec2,
 };
 use lindworm_run::{Recording, check_independent, check_rebuild, check_rollback};
 use lindworm_world::RandomPlayer;
@@ -661,6 +661,173 @@ fn only_one_page_is_there_at_a_time() {
     assert_eq!(player.world.click("In picture"), None);
 }
 
+const THREE_TABS: &str = "lindworm-scene 1
+
+object 00000001 Menu
+  place
+  overlay
+    height 10
+
+object 00000002 A tab
+  in 00000001
+  place
+    position -4 4
+  shape
+  button
+    does ShowPage
+    page 00000006
+
+object 00000003 B tab
+  in 00000001
+  place
+    position 0 4
+  shape
+  button
+    does ShowPage
+    page 00000007
+
+object 00000004 C tab
+  in 00000001
+  place
+    position 4 4
+  shape
+  button
+    does ShowPage
+    page 00000008
+
+object 00000005 Pages
+  in 00000001
+  pages
+
+object 00000006 A page
+  in 00000005
+
+object 00000007 B page
+  in 00000005
+
+object 00000008 C page
+  in 00000005
+
+object 00000009 In A
+  in 00000006
+  place
+  shape
+  button
+
+object 0000000a In B
+  in 00000007
+  place
+  shape
+  button
+
+object 0000000b In C
+  in 00000008
+  place
+  shape
+  button
+";
+
+/// Someone in a game with the actions that turn pages, before the menu is there.
+fn turning_pages(menu: &str) -> Player {
+    let text = "lindworm-actions 1\n\nbutton menu_next_page\n  E\n\nbutton menu_last_page\n  Q\n";
+    let actions = Actions::parse(text).unwrap();
+    let (world, _) = World::load(1, &Scene { actions, ..scenes(&[("menu", menu)]) });
+    Player { world, tick: 0, pad: Pad::default() }
+}
+
+/// Does one of those actions, and tells what is chosen then.
+fn turn(player: &mut Player, action: &str) -> String {
+    let pad = player.world.act(&[action], &[], Vec2::ZERO);
+    player.step(pad);
+    player.step(Pad::default());
+    player.chosen().to_owned()
+}
+
+/// Pages without tabs, with buttons of their own that lead on. The last one has nothing.
+const WIZARD: &str = "lindworm-scene 1
+
+object 00000001 Menu
+  place
+  overlay
+    height 10
+
+object 00000002 Pages
+  in 00000001
+  pages
+
+object 00000003 A page
+  in 00000002
+
+object 00000004 B page
+  in 00000002
+
+object 00000005 C page
+  in 00000002
+
+object 00000006 D page
+  in 00000002
+
+object 00000007 Next A
+  in 00000003
+  place
+  shape
+  button
+    does ShowPage
+    page 00000004
+
+object 00000008 Next B
+  in 00000004
+  place
+  shape
+  button
+    does ShowPage
+    page 00000005
+
+object 00000009 Back C
+  in 00000005
+  place
+  shape
+  button
+    does ShowPage
+    page 00000003
+";
+
+#[test]
+fn buttons_on_the_pages_are_no_tabs() {
+    let mut player = turning_pages(WIZARD);
+    player.world.add_scene("menu", Vec2::ZERO);
+    // One tick shows the first page, and in the next one there is something to choose on it.
+    player.wait(2);
+    assert_eq!(player.chosen(), "Next A");
+    assert_eq!(turn(&mut player, "menu_next_page"), "Next B");
+    assert_eq!(turn(&mut player, "menu_next_page"), "Back C");
+    // From a page with nothing to choose, there would be no way back.
+    assert_eq!(turn(&mut player, "menu_next_page"), "Back C");
+    assert_eq!(turn(&mut player, "menu_last_page"), "Next B");
+    assert_eq!(turn(&mut player, "menu_last_page"), "Next A");
+}
+
+#[test]
+fn pages_turn_in_the_order_of_their_tabs_and_not_to_a_locked_one() {
+    let mut player = turning_pages(THREE_TABS);
+    // What was there before leaves places behind, which new objects take in the other order.
+    let gone: Vec<EntityId> = (0..20).map(|_| player.world.objects.add("gone")).collect();
+    gone.iter().rev().for_each(|id| player.world.objects.remove(*id));
+    player.wait(1);
+    player.world.add_scene("menu", Vec2::ZERO);
+    player.wait(1);
+    assert_eq!(player.chosen(), "A tab");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In B");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In C");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In A");
+    assert_eq!(turn(&mut player, "menu_last_page"), "In C");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In A");
+    // What cannot be clicked cannot be turned to.
+    let second = player.find("B tab");
+    player.world.button[second].off = true;
+    assert_eq!(turn(&mut player, "menu_next_page"), "In C");
+}
+
 #[test]
 fn a_bar_glides_to_its_value() {
     let bar = |more: &str| {
@@ -742,8 +909,10 @@ fn a_game_without_an_interface_keeps_its_hashes() {
 /// Everything at once, with numbers that nobody would choose.
 #[test]
 fn any_keys_and_any_values_give_the_same_run_again() {
-    let wild =
-        MENU.replace("gap 1", "columns 32767\n    gap -32768\n    room 32767\n    shows 0.1");
+    let wild = MENU.replace(
+        "gap 1",
+        "columns 2147483647\n    gap -2147483648\n    room 2147483647\n    shows 0.1",
+    );
     let menus = [&long_list(), NAME, TABS, MORE, &wild, &grid("columns -5\n    fits true")];
     for (seed, menu) in (1..).zip(menus) {
         let main = format!("{GAME}\nobject 00000009 Copy\n  from menu\n");

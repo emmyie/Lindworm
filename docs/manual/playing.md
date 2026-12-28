@@ -39,6 +39,19 @@ Yellow means that there is little time left, and red that there is none. Your ow
 
 To find out when it was slow, open the tab **Speed** at the bottom. It has a line for each rule over the whole run, with the slowest rules first. The highest bar of a line is its worst tick. Move the mouse over a bar to read its time, and click it to go to that tick. A click on a number under **Worst** does the same for the worst one. Then look at what is different there, such as many more objects.
 
+## Advice
+
+If your game runs slowly and there is something that would help it, the tab **Speed** says so at the top, with the numbers it comes from. **Do it** changes the setting of the project, and you see at once what it changed: the run plays again with the new setting. **Not for me** puts an advice aside for good. It is saved with the project, in the folder `.lindworm`.
+
+A game that runs fast enough, or has little in it, hears nothing. There is advice for
+
+- **resting far things**, if most objects are far from every camera and they run all the time,
+- **sleeping**, if it is turned off and many bodies could sleep,
+- **all cores**, if the game asks for fewer than the computer has,
+- **regions**, if a level is very large and loaded as a whole.
+
+Changing a setting can change how the game plays, as far things that rest stand still until a player comes near, so try it. Tools for AI, such as Claude, get the same advice when they play the game with `times`, and ask you before they change anything that changes how it plays.
+
 ## Runs you played before
 
 The editor keeps your last 20 runs in the project. Click one under **Runs** to watch it again. Freeze it to look at any moment, just like after playing it. If you play on from there, you get a new run, and the old one stays. A run that cannot be read stays in the list, with the reason.

@@ -9,14 +9,16 @@ Only one editor at a time can have a project open, so that two never write over 
 ## The window
 
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
-- The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, or the running game under **Play**. Switch at the top, or with F1, F3, F8 and F4.
+- The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, your [tables](tables.md) and [translations](translations.md) under **Data**, or the running game under **Play**. Switch at the top, or with F1, F3, F8, F10 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
 - The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, the [**Speed**](playing.md#see-how-fast-it-runs) of your rules, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
 
-**Ctrl P** finds everything: actions, scenes, the objects in all of them, components and files. For a component, it lists every scene that has it, and selects all objects with it there.
+While nothing happens, the editor stops drawing, so it does not keep the computer busy. It draws again as soon as you do something, or something changes on the screen, such as a file that another program wrote.
+
+**Ctrl P** finds everything: actions, scenes, the objects in all of them, the rows of tables, components and files. For a component, it lists every scene that has it, and selects all objects with it there.
 
 ## Objects
 
@@ -40,7 +42,7 @@ The highlights show what you are looking at. They have the color of your theme w
 | Alt | Moves a copy |
 | Ctrl | Does not snap to the grid, or snaps if **Snap to grid** is off |
 
-**Menus.** What is inside of an object with the component [Overlay](objects.md#overlay) stays on the screen of the player, which has a white frame. The button that says `16 : 9` shows it in windows of other shapes. In a [stack](objects.md#stack), dragging changes the order.
+**Menus.** What is inside of an object with the component [Overlay](objects.md#overlay) stays on the screen of the player, which has a white frame. The button that says `16 : 9` shows it in windows of other shapes, and the one next to it in [other languages](translations.md), if the game has some. In a [stack](objects.md#stack), dragging changes the order.
 
 **Effects.** [Particles](effects.md) fly in the scene all the time, also without starting the game. While you change one of their values, you see at once what it does.
 
@@ -112,11 +114,13 @@ A scene is a file with objects, and every scene can have copies of others in it:
 
 The folders of animations, pictures, sounds and fonts start closed, so that the scenes stay in sight. Click a folder to open or close it.
 
-**Where is it used**, in the menu of a right click, lists the objects of all scenes that use a picture, a sound, a font, a scene or the components of a code file, and the places in your code that name it. Look there before you delete something.
+**Where is it used**, in the menu of a right click, lists the objects of all scenes that use a picture, a sound, a font, a scene or the components of a code file, the rows of tables that do, and the places in your code that name it. Look there before you delete something.
 
-**+** above the list makes a scene, a component, a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
+**+** above the list makes a scene, a component, a [table](tables.md), a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
 
 If you rename a component, it changes `main.rs`, all your code and all scenes. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
+
+The menu of a level also has **Load in regions**, for [levels too large to be in memory all at once](objects.md#large-levels-in-regions).
 
 Scenes are renamed, copied, moved and deleted in the same way, also a whole folder of them. A new name reaches their copies, the fields that lead to them, and `add_scene`, `open_level` and `open_level_with` in your code. Before a scene is deleted, the editor says who still needs it. A scene does not go to your trash, but **Ctrl Z** brings it back while the project is open. The menu of a scene also starts the game with it, as **Play this scene** does.
 
@@ -127,9 +131,11 @@ Scenes are renamed, copied, moved and deleted in the same way, also a whole fold
 
 ## Pictures
 
-**Add pictures, sounds or fonts** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
+**Add pictures, sounds, fonts or maps** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
 
 Drag a picture from the list into the scene to make an object with a [sprite](objects.md#sprite). A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
+
+A game can have any number of pictures, which take as much of the memory of the graphics card as they need. One picture can be as large as the card of whoever plays can hold. For a game that runs on every computer, keep each at 4096 pixels a side or less.
 
 Click a picture to see how it is cut into frames, in place of the inspector:
 
@@ -137,10 +143,11 @@ Click a picture to see how it is cut into frames, in place of the inspector:
 
 - **Columns** and **Rows** say how many frames there are. A row of three or more squares is cut by itself when you use it the first time.
 - **Smooth** blends the pixels of drawn or painted pictures. Leave it off for pixel art. If all of your pictures should be smooth, turn it on in the [settings of the project](#settings) instead.
+- **Sharp small** is for a picture that is often drawn smaller than it is, such as in a view that is zoomed far out. Usually the game then shows the mean of the pixels that fall on each pixel of the screen, so that nothing flickers. With this switched on it shows single pixels of the picture instead, which looks crisp in a still image but flickers as things move.
 - **Edge** is for panels and buttons. So many pixels at each side keep their form when a sprite gets larger, and only what is between them is stretched. Then **Edge size** says how wide these sides are in the world.
 - **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
 
-The buttons **Solid**, **Kinds** and **Moving** above the frames are for pictures with [tiles](#maps).
+The buttons **Solid**, **Kinds**, **Moving** and **Far out** above the frames are for pictures with [tiles](#maps).
 
 All objects with the picture share this. Choose one of the names in their **Animation**, or [start it from a rule](code.md#change-the-animation).
 
@@ -179,7 +186,7 @@ A map is a grid that you paint with tiles. One large map is easier to make, and 
 | Shift and drag | Fills a rectangle, or empties it with the right button |
 | Alt and drag | Takes tiles from the map, to paint a copy of them somewhere else |
 
-The buttons above the tiles are the brush, the rectangle, a bucket that fills everything of the same kind, and the eraser. With the rectangle, you drag without Shift. One rectangle has no more than 100000 cells, and the bucket stops after as many. **X** mirrors the tiles in the brush, and **R** turns them.
+The buttons above the tiles are the brush, the rectangle, a bucket that fills everything of the same kind, and the eraser. With the rectangle, you drag without Shift. A rectangle or a bucket fill can be of any size. If it has more cells than the computer has memory for, the editor says so and leaves the map as it was. Erasing with a rectangle works however large it is. A very large rectangle shows only its outline while you drag, and is painted when you let go. When painting takes a while, the editor shows how far it is, and **Stop** or **Escape** leaves the map as it was. **X** mirrors the tiles in the brush, and **R** turns them. The cells can also be [diamonds or hexagons](#isometric-maps-and-hexagons).
 
 Each stroke is one step for **Undo**. **Esc** while you paint puts back what the stroke changed, and otherwise it ends painting. Choosing another tool ends a stroke and keeps what it painted.
 
@@ -223,15 +230,90 @@ Water, lava and torches are tiles that show several frames in turn. All frames o
 
 Paint with the first frame. In the game, all tiles that are the same move at the same time, in every map with the picture. In a pause, they stand still.
 
+### Tiles far out
+
+Where a cell of a map is only a few pixels on the screen, such as in a view that is zoomed far out or with a camera that sees a very large level, a map is drawn as a small picture of its parts in which every pixel is the mean color of the tiles of one or more cells. Tiles fade into it, so that nothing jumps. That keeps very large maps fast, but one tile among many of another color is soon lost in such a pixel.
+
+Click the picture in **Files**, and then **Far out**.
+
+- **Stays visible.** Drag over the tiles that must not be lost, such as roads, rivers or walls. They keep at least half of their color in a pixel that has any of them in it. A second click takes the mark away again.
+- **Color.** Choose a color, and drag over the tiles that have it far out, instead of the mean color of their pixels. A spot of the color shows which tiles have one. A second click with the same color takes it away again.
+
+This counts for every map with the picture, in the scene and in the game.
+
+### Isometric maps and hexagons
+
+![An isometric map and one of hexagons, both while they are painted](../images/grids.png)
+
+The cells of a map do not have to be squares. How they lie belongs to the picture, as its tiles are drawn for it.
+
+1. Click the picture in **Files**, and set its **Columns** and **Rows** as for any other map.
+2. Choose under **Cells** how they lie. Blue lines in the picture show where a cell is in each tile.
+3. If your tiles are larger than their cells, such as a tree on a small piece of grass, **Sticks out** is on now. Look at the blue lines. If they do not go around the ground of the tile, change the numbers below: where the ground begins, and how large it is, in pixels from the lower left corner of a tile.
+4. Click the map, and press **P** to paint. If it says that the cells are stretched, press **Fit**. That gives them the width and height that they have in the picture.
+
+| Cells | How they lie | Column and row |
+|---|---|---|
+| **Squares** | Next to each other and above each other | To the right and up |
+| **Isometric** | Diamonds, for a view from above at an angle. The whole map is a large diamond. | To the lower right and to the upper right |
+| **Isometric in rows** | The same diamonds in rows, so that the whole map is a rectangle | To the right and up |
+| **Hexagons in rows** | With a corner at the top. Every other row begins half a cell further right. | To the right and up |
+| **Hexagons in columns** | With a flat side at the top. Every other column begins half a cell further up. | To the right and up |
+
+Everything else works as in any map, with a few differences:
+
+- **Solid.** A hexagon is solid as a whole, or a platform. In an isometric map, the forms lie flat on the ground.
+- **Kinds.** A hexagon has six edges where the kind can go on, and no corners.
+- **Brush.** **R** turns hexagons by a sixth. Isometric tiles cannot be turned, because they show only one side of what is on them.
+
+What sticks out covers the cells behind it. If somebody walks through the map, put everything that stands on the ground into a second map with **By row** on, and turn on **By height** in its **Drawing** and in that of the player. Then the player goes behind one wall and in front of the next. The ground itself stays in the first map, with a lower **Order**.
+
+If you see thin lines between the tiles, they come from the soft edges in the picture. Draw each tile one pixel larger than its cell on all sides, and set the ground to the part inside.
+
+### Maps from Tiled and LDtk
+
+A map that you drew in [Tiled](https://www.mapeditor.org) or [LDtk](https://ldtk.io) becomes an ordinary scene: maps of tiles, objects and pictures that you change like any other.
+
+**Take it in.**
+
+1. Open the menu of the **+** above the files, and press **Add pictures, sounds, fonts or maps**. Or drag the map file onto the window.
+2. Choose the `.tmx` or `.tmj` file of Tiled, or the `.ldtk` file of LDtk. Its pictures and tilesets have to be where the map says they are.
+3. The new scene opens: one for a map of Tiled, and one for each level of LDtk. The pictures of the tilesets are in `pictures`, with their frames, [solid tiles](#solid-tiles) and [moving tiles](#moving-tiles).
+4. If something could not be taken over, a window lists it.
+
+One step of **Undo** takes all of it back.
+
+**Objects.** An object whose class (in LDtk, an entity whose name) is that of one of your scenes becomes a copy of that scene. An object of Tiled without a class counts by its name. So make a scene called `coin` with all that a coin does, and every object of the class `coin` is one, at its place. A rectangle gives the collider and the shape of the scene its size. Properties fill the fields of its components: `friction` fills **Friction** if just one component has it, and `collider.friction` says which one. An object without a scene becomes what it looks like:
+
+| In Tiled | In Lindworm |
+|---|---|
+| Rectangle, ellipse, capsule, polygon | A [collider](objects.md#collider) that only notices touches. It is solid if its class is `solid`, or a property `solid` is on. |
+| Line that is not closed | A [track](objects.md#track) that a follower can go along |
+| Tile object | A [sprite](objects.md#sprite) with that tile |
+| Text | A [text](objects.md#text) |
+| Point | An empty object |
+
+The entities of LDtk are rectangles. A field that refers to another entity fills a field that takes an object, a point fills a field that takes a place, which is its place in the level, and a list of points fills a track, such as a patrol.
+
+**Read it again.** Change the map in Tiled or LDtk, save it there, open its scene here, and press **Read the map again** in the menu **Project**. Only what you did not change here follows the map:
+
+- What you moved, changed or painted stays as you have it. The cells of maps count one by one.
+- What you deleted stays deleted, and what you added stays.
+- What is gone from the map goes away, unless you changed it.
+
+Adding the same file again does the same. What the map said last time is in a file in the folder `imports`, so keep that folder with the project. Delete the file to take the map in anew.
+
+**Not taken over:** terrain sets (the tiles stay as they were placed), fonts of texts, blend modes, background pictures and fields of levels of LDtk, animated tiles whose frames are not equally far apart or equally long, and solid parts of tiles that match no [form](#solid-tiles). The window says so when it happens. The values of IntGrid layers of LDtk become squares of their colors, which are solid.
+
 ## Sounds
 
-**Add pictures, sounds or fonts** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
+**Add pictures, sounds, fonts or maps** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
 
 You can rename sounds at any time too. [Sound and music](sound.md) has the rest.
 
 ## Fonts
 
-A [text](objects.md#text) can use one of the fonts that every game has, or your own. **Add pictures, sounds or fonts** also copies TTF and OTF files, into the folder `fonts`. Click one in the list to see how it looks. Drag it into the scene to make a text with it, or choose it as the **Font** of any text.
+A [text](objects.md#text) can use one of the fonts that every game has, or your own. **Add pictures, sounds, fonts or maps** also copies TTF and OTF files, into the folder `fonts`. Click one in the list to see how it looks. Drag it into the scene to make a text with it, or choose it as the **Font** of any text.
 
 ![A text with a font, colors, a picture and an outline](../images/text.png)
 
@@ -250,7 +332,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, a [layer](physics.md#who-meets-whom) that nothing is in, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, a [layer](physics.md#who-meets-whom) that nothing is in, and a scene file that is damaged. The rows of [tables](tables.md) are checked in the same way, and so is what stands in braces in a [translation](translations.md). Wrong names of pictures, sounds, animations, scenes, rows and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
@@ -278,7 +360,7 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 
 ![The page Project of the settings](../images/settings.png)
 
-- **Project** is about the game that is open: its title, version and icon, the window that it starts with, FPS caps, how many pixels are drawn, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
+- **Project** is about the game that is open: its title, version and icon, the [language](translations.md) that you write it in, the window that it starts with, FPS caps, how many pixels are drawn, smooth or hard edges, smooth or sharp pictures, the background and gravity of everything that has none of its own, and what things do [far from the players](objects.md#far-from-the-players). These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
 - **Editor** has the theme and the volume of the editor.
 - **Keys** lists every action with its key. Click a key, and then press the one that you want instead. If something else has it already, the window tells you what, and **Take it** moves the key over. The cross leaves an action without a key, and the arrow gives it its first key back.
 - **Plugins** switches [plugins](#plugins) on and off, has the settings of each, and builds your own.
@@ -312,7 +394,8 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Save** | Ctrl S | Saves the scene and all code, and builds the game |
 | **Export** | Ctrl E | Makes a game that runs without the editor |
 | **New scene** | | Makes a [scene](objects.md#scenes), and opens it in a tab |
-| **Add pictures, sounds or fonts** | | Copies [PNG](#pictures), [WAV and OGG](#sounds), [TTF and OTF files](#fonts) into the project |
+| **Add pictures, sounds, fonts or maps** | | Copies [PNG](#pictures), [WAV and OGG](#sounds), [TTF and OTF files](#fonts) into the project, and takes in [maps of Tiled and LDtk](#maps-from-tiled-and-ldtk) |
+| **Read the map again** | | Brings the changes of the [map](#maps-from-tiled-and-ldtk) of the open scene |
 | **Show folder** | | Opens the project in your file manager |
 | **Undo upgrade** | | Brings back the files as they were before the last [upgrade](#projects-of-other-versions) |
 | **Close project** | | |
@@ -376,6 +459,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Show scene** | F1 | |
 | **Show code** | F3 | |
 | **Show input** | F8 | What the player can do, and [the keys for it](input.md) |
+| **Show data** | F10 | Your [tables of data](tables.md) and [translations](translations.md) |
 | **Show game** | F4 | |
 | **Search for anything** | Ctrl P | Every action, scene, object, component and file |
 | **Snap to grid** | N | |

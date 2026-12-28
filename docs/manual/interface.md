@@ -77,7 +77,7 @@ For a panel or a button made of a picture, use a **Sprite** instead of the shape
 
 **At an edge.** Add the component **Pin** to something that belongs to a corner, such as hearts at the top left, and choose the corner under **To**. Dragging it changes how far it is away from there. A list can be pinned too, with everything in it.
 
-**In every window.** The button at the top right of the scene says `16 : 9`. Press it, or **W**, to see the scene in a wide window and in a narrow one, such as on a phone. Whatever fits into 16 : 9 fits into every window, because the others show more at the sides, or more above and below. **Problems** says so if a button leaves the screen.
+**In every window.** The button at the top right of the scene says `16 : 9`. Press it, or **W**, to see the scene in a wide window and in a narrow one, such as on a phone. Whatever fits into 16 : 9 fits into every window, because the others show more at the sides, or more above and below. **Problems** says so if a button leaves the screen. If your game has [other languages](translations.md), look at each of them too, because many need more space.
 
 **A long list.** Give the list a number under **Shows**, and only that much of it can be seen. The rest scrolls with the wheel, and with the keys. To show how far it is scrolled, draw a flat box with a small one inside of it next to the list, and choose the small one as the **Thumb**.
 
@@ -133,6 +133,7 @@ Sliders, switches and choices can change a [setting](code.md#let-the-player-choo
 - For music, add a slider with **Sets** on **Volume** and the **Name** `music`.
 - For the full screen, add a switch with **Sets** on **FullScreen**.
 - For a cap, add a choice with **Sets** on **FpsCap**, the **Choices** `Off, 30, 60, 120`, and the **Numbers** `0, 30, 60, 120`.
+- For the language, add a choice with **Sets** on **Language**. It lists [all languages of your game](translations.md) by itself.
 - For something that only your game has, choose **Own** and a name. Your rules read it with `world.settings.get("aim_help")`.
 
 They show what is chosen now, and an exported game remembers it.
@@ -175,8 +176,9 @@ To let something in a menu move, grow or fade, add a [Tween](effects.md#move-tur
 | `menu_move` | Goes from one to the next, and changes sliders and choices | Arrow keys, W A S D, the left stick and the pad |
 | `menu_press` | Presses | Enter, Space, A on a controller |
 | `menu_back` | Closes | Escape, B on a controller |
+| `menu_last_page`, `menu_next_page` | Turn to the page of tabs before or after | LB and RB on a controller |
 
-They are ordinary [actions](input.md), which you can change on the page **Input**. Without them, only the arrow keys, Enter, Space and Escape work.
+They are ordinary [actions](input.md), which you can change on the page **Input**. Without them, only the arrow keys, Enter, Space and Escape work, and pages do not turn by themselves. A game gets the last two when you add **Tabs**. They go from tab to tab in the order in which the tabs are read (a tab is a button outside of the pages that does **Show page**), and leave out those that cannot be clicked: hidden ones, and those that are **Off**.
 
 ## Let a bot press buttons
 

@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use lindworm_document::Document;
 use lindworm_link::{Moment, ObjectInfo};
@@ -25,6 +27,8 @@ pub struct TreeState {
     menu_at: Rect,
     /// The row that the arrow keys start from.
     current: Option<u64>,
+    /// The rows of the scene as they were made last.
+    listed: Option<Listed>,
     /// The other end of a range that is selected with Shift.
     anchor: Option<u64>,
     /// What was selected when the tree was drawn the last time.
@@ -39,6 +43,55 @@ pub struct TreeState {
     pub dropped_on: Option<Option<u32>>,
     /// The object whose row the mouse is on, which the scene shows.
     pub pointed_at: Option<u32>,
+}
+
+/// The rows of the list, which stay as they are while none of what they are made of changes.
+/// With many objects, to make them in every frame takes long.
+struct Listed {
+    made: Made,
+    rows: Rc<Vec<Row>>,
+}
+
+/// What the rows are made of.
+#[derive(PartialEq)]
+struct Made {
+    /// Of the document, and the name of the scene.
+    scene: (u64, String),
+    closed: HashSet<(bool, u64)>,
+    search: String,
+    /// How many objects the scene has.
+    objects: usize,
+    /// Of the running game, if the rows are about that.
+    running: Option<Running>,
+}
+
+/// The objects of a running game.
+struct Running {
+    level: Option<u64>,
+    objects: Arc<Vec<ObjectInfo>>,
+}
+
+impl PartialEq for Running {
+    /// Whether the rows are the same. That an object is far away does not show in them.
+    fn eq(&self, other: &Running) -> bool {
+        let shown = |one: &ObjectInfo, two: &ObjectInfo| {
+            (one.id, one.scene_id, one.part_of, one.parent, &one.name)
+                == (two.id, two.scene_id, two.part_of, two.parent, &two.name)
+        };
+        let are_alike = || {
+            self.objects.len() == other.objects.len()
+                && self.objects.iter().zip(other.objects.iter()).all(|(one, two)| shown(one, two))
+        };
+        self.level == other.level && (Arc::ptr_eq(&self.objects, &other.objects) || are_alike())
+    }
+}
+
+impl Made {
+    /// Whether only the document differs, and not which scene, or what is looked for.
+    fn is_but_for_edits(&self, other: &Made) -> bool {
+        (&self.scene.1, &self.closed, &self.search, self.objects, &self.running)
+            == (&other.scene.1, &other.closed, &other.search, other.objects, &other.running)
+    }
 }
 
 /// One line of the tree. It is an object of the scene or of the running game.
@@ -102,10 +155,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
 
     let takes_scenes = workspace.view.tree.incoming && !is_running && area.contains(ui.input.mouse);
     workspace.view.tree.dropped_on = takes_scenes.then_some(None);
-    let rows = match workspace.run.moment().filter(|_| is_running) {
-        Some(moment) => running_rows(workspace, moment),
-        None => scene_rows(workspace),
-    };
+    let rows = listed_rows(workspace, is_running);
     if rows.is_empty() {
         show_empty(workspace, ui, area, is_running);
         // The menu adds the first object.
@@ -562,11 +612,12 @@ fn place_of_drop(
         Target::End => (None, None),
     };
     let is_around = |outer: &u32| parent.is_some_and(|parent| document.is_inside(parent, *outer));
+    let is_moved: HashSet<u32> = moved.iter().copied().collect();
     if moved.iter().any(is_around) {
         return None;
     }
     let siblings: Vec<u32> = document.children(parent).map(|object| object.id).collect();
-    let stays = |id: &&u32| !moved.contains(id);
+    let stays = |id: &&u32| !is_moved.contains(id);
     // Next to a moved object means before the next one that stays.
     let from_target = siblings.iter().skip_while(|id| Some(**id) != first);
     let before = from_target.copied().find(|id| stays(&id));
@@ -614,6 +665,37 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui, area: Rect, is_running: boo
 /// What the list is searched for. Spaces around it are not meant.
 fn searched(workspace: &Workspace) -> String {
     workspace.view.tree.filter.trim().to_lowercase()
+}
+
+fn listed_rows(workspace: &mut Workspace, is_running: bool) -> Rc<Vec<Row>> {
+    let document = &workspace.document;
+    let moment = workspace.run.moment().filter(|_| is_running);
+    let made = Made {
+        scene: (document.revision(), document.name().to_owned()),
+        closed: workspace.view.tree.closed.clone(),
+        search: searched(workspace),
+        objects: document.scene().objects.len(),
+        running: moment
+            .map(|moment| Running { level: moment.level, objects: moment.objects.clone() }),
+    };
+    if let Some(listed) = workspace.view.tree.listed.as_mut() {
+        if listed.made == made {
+            // The game may have sent the same objects anew.
+            listed.made = made;
+            return listed.rows.clone();
+        }
+        // While something is dragged in the scene, only its place changes, which no row
+        // shows.
+        if workspace.is_mouse_held && listed.made.is_but_for_edits(&made) {
+            return listed.rows.clone();
+        }
+    }
+    let rows = Rc::new(match moment {
+        Some(moment) => running_rows(workspace, moment),
+        None => scene_rows(workspace),
+    });
+    workspace.view.tree.listed = Some(Listed { made, rows: rows.clone() });
+    rows
 }
 
 fn scene_rows(workspace: &Workspace) -> Vec<Row> {
@@ -769,6 +851,7 @@ pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
 
     use lindworm_document::Change;
 
@@ -838,18 +921,40 @@ mod tests {
             part_of: None,
             name: String::new(),
             parent,
+            far_away: false,
         };
         let objects = vec![
             object(100, Some(a), None),
             object(101, Some(b), Some(100)),
             object(102, None, None),
         ];
-        let moment = Moment { objects, ..Moment::default() };
+        let moment = Moment { objects: Arc::new(objects), ..Moment::default() };
         workspace.selection = vec![b];
         assert_eq!(selected_row(&workspace, Some(&moment)), Some((101, vec![100])));
         // After a click on it, the arrow keys go on from there.
         workspace.view.tree.current = Some(101);
         assert_eq!(selected_row(&workspace, Some(&moment)), None);
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    #[test]
+    fn the_rows_of_a_running_game_are_only_made_anew_for_what_they_show() {
+        let (mut workspace, [a, ..]) = four("running-kept");
+        let moment = |name: &str, far_away| {
+            let (id, scene_id, part_of, parent) = (100, Some(a), None, None);
+            let name = name.to_owned();
+            let object = ObjectInfo { id, scene_id, part_of, name, parent, far_away };
+            Moment { objects: Arc::new(vec![object]), ..Moment::default() }
+        };
+        workspace.run.show_moment(moment("A", false));
+        let first = listed_rows(&mut workspace, true);
+        // Another list with the same in it, but for an object that is far away now.
+        workspace.run.show_moment(moment("A", true));
+        assert!(Rc::ptr_eq(&first, &listed_rows(&mut workspace, true)));
+        workspace.run.show_moment(moment("Renamed", true));
+        assert_eq!(listed_rows(&mut workspace, true)[0].name, "Renamed");
+        // The list of the scene is another one.
+        assert_eq!(listed_rows(&mut workspace, false).len(), 4);
         fs::remove_dir_all(workspace.folder.root()).unwrap();
     }
 
@@ -881,9 +986,10 @@ mod tests {
             part_of: None,
             name: String::new(),
             parent: None,
+            far_away: false,
         };
         let objects = vec![object(100, a), object(101, b)];
-        let moment = Moment { objects, ..Moment::default() };
+        let moment = Moment { objects: Arc::new(objects), ..Moment::default() };
         workspace.view.tree.filter = "shape".to_owned();
         let keys: Vec<u64> = running_rows(&workspace, &moment).iter().map(|row| row.key).collect();
         assert_eq!(keys, [101]);

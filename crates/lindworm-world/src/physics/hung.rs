@@ -3,30 +3,47 @@
 
 use lindworm_sim::{EntityId, Table, Vec2};
 
-use super::Hold;
 use super::list::List;
+use super::touches::{Hold, HoldKind};
 
-/// The hold of this hinge from the tick before. Holds are in the order of their
-/// objects, like the table of hinges, and an object has at most one hinge.
-pub fn kept(before: &[Hold], object: EntityId, to: Option<EntityId>, at: Vec2) -> Option<&Hold> {
-    let place = before.binary_search_by_key(&object, |hold| hold.object).ok()?;
+/// The hold of this hinge or rail from the tick before. Holds are in the order of their
+/// objects and then of their kinds, and an object has at most one of each.
+pub fn kept(
+    before: &[Hold],
+    object: EntityId,
+    kind: HoldKind,
+    to: Option<EntityId>,
+    at: Vec2,
+) -> Option<&Hold> {
+    let wanted = (object, kind);
+    let place = before.binary_search_by_key(&wanted, |hold| (hold.object, hold.kind)).ok()?;
     before.get(place).filter(|hold| (hold.to, hold.at) == (to, at))
 }
 
-/// What each mover hangs on: the object, and its mover if it has a body of its own.
-/// A mover has one body, and a body at most one hinge.
-pub struct Hung(List<Option<(EntityId, Option<u32>)>>);
+/// An object, and its mover if it has a body of its own.
+type End = (EntityId, Option<u32>);
+
+/// What each mover hangs on and does not hit. A mover has one body, and a body at most one
+/// hinge and one rail.
+pub struct Hung(List<[Option<End>; 2]>);
 
 impl Hung {
-    /// `bodies` has the mover of each object with a body, out of `movers` many.
-    pub fn new<T>(holds: &[Hold], bodies: &Table<u32>, movers: &List<T>) -> Hung {
-        let mut hung = List::new();
+    /// `bodies` has the mover of each object with a body, out of `movers` many. The holds
+    /// whose two can hit each other are left out.
+    pub fn new<'a, T>(
+        holds: impl Iterator<Item = &'a Hold>,
+        bodies: &Table<u32>,
+        movers: &List<T>,
+    ) -> Hung {
+        let mut hung: List<[Option<End>; 2]> = List::new();
         for _ in movers.iter() {
-            hung.push(None);
+            hung.push([None; 2]);
         }
         for hold in holds {
             if let (Some(mover), Some(to)) = (bodies.get(hold.object), hold.to) {
-                hung[*mover] = Some((to, bodies.get(to).copied()));
+                let [first, second] = &mut hung[*mover];
+                let free = if first.is_none() { first } else { second };
+                *free = Some((to, bodies.get(to).copied()));
             }
         }
         Hung(hung)
@@ -35,7 +52,7 @@ impl Hung {
     /// Whether what moves with `mover` hangs on this object, which moves with `other`,
     /// or on the body that it is a part of.
     pub fn on(&self, mover: u32, object: EntityId, other: u32) -> bool {
-        self.0[mover].is_some_and(|(to, its)| to == object || its == Some(other))
+        self.0[mover].iter().flatten().any(|&(to, its)| to == object || its == Some(other))
     }
 }
 
@@ -45,12 +62,20 @@ mod tests {
 
     use lindworm_sim::{Angle, Fx, Pool, Rng};
 
-    use super::super::fine::Fine2;
+    use super::super::fine::{Fine, Fine2};
     use super::*;
 
     /// The plain way of [`kept`]: all from the start.
-    fn found(before: &[Hold], object: EntityId, to: Option<EntityId>, at: Vec2) -> Option<&Hold> {
-        before.iter().find(|hold| (hold.object, hold.to, hold.at) == (object, to, at))
+    fn found(
+        before: &[Hold],
+        object: EntityId,
+        kind: HoldKind,
+        to: Option<EntityId>,
+        at: Vec2,
+    ) -> Option<&Hold> {
+        let same =
+            |hold: &&Hold| (hold.object, hold.kind, hold.to, hold.at) == (object, kind, to, at);
+        before.iter().find(same)
     }
 
     /// The plain way of [`Hung::on`].
@@ -74,6 +99,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_types, reason = "turns a u32 index into usize")]
     fn finds_what_going_through_all_hinges_finds() {
         let mut rng = Rng::new(1, 1);
         let (mut kept_some, mut hung_some) = (0, 0);
@@ -94,30 +120,39 @@ mod tests {
                     bodies.set(id, movers.push(()));
                 }
             }
-            // Holds come out of a table, like the hinges. They reach everything: the
-            // object itself, what is gone, and what has no body.
-            let mut hinges = Table::new();
-            for _ in 0..rng.below(20) {
+            // Holds come out of tables, like the hinges and rails. They reach everything:
+            // the object itself, what is gone, and what has no body.
+            let mut joints = [Table::new(), Table::new()];
+            for _ in 0..rng.below(24) {
                 let to = (rng.below(4) > 0).then(|| pick(&mut rng, &ids));
-                hinges.set(pick(&mut rng, &ids), (to, place(&mut rng)));
+                let kind = rng.below(2);
+                joints[usize::try_from(kind).unwrap()]
+                    .set(pick(&mut rng, &ids), (to, place(&mut rng)));
             }
-            let holds: Vec<Hold> = hinges
-                .iter()
-                .map(|(object, &(to, at))| {
-                    let (point, angle, push) = (Vec2::ZERO, Angle::default(), Fine2::ZERO);
-                    Hold { object, to, at, point, angle, push }
-                })
-                .collect();
+            let of = |kind: HoldKind, table: &Table<(Option<EntityId>, Vec2)>| {
+                let hold = |(object, &(to, at)): (EntityId, &(Option<EntityId>, Vec2))| {
+                    let (point, angle) = (Vec2::ZERO, Angle::default());
+                    let (push, others) = (Fine2::ZERO, [Fine::ZERO; 3]);
+                    Hold { object, kind, to, at, point, angle, push, others }
+                };
+                table.iter().map(hold).collect::<Vec<_>>()
+            };
+            let mut holds = of(HoldKind::Hinge, &joints[0]);
+            holds.extend(of(HoldKind::Rail, &joints[1]));
+            holds.sort_by_key(|hold| (hold.object, hold.kind));
 
             for &object in &ids {
                 for to in ids.iter().map(|id| Some(*id)).chain([None]) {
-                    let at = place(&mut rng);
-                    let plain = found(&holds, object, to, at).map(|hold| hold.object);
-                    assert_eq!(kept(&holds, object, to, at).map(|hold| hold.object), plain);
-                    kept_some += u32::from(plain.is_some());
+                    for kind in [HoldKind::Hinge, HoldKind::Rail] {
+                        let at = place(&mut rng);
+                        let plain = found(&holds, object, kind, to, at).map(|hold| hold.object);
+                        let quick = kept(&holds, object, kind, to, at).map(|hold| hold.object);
+                        assert_eq!(quick, plain);
+                        kept_some += u32::from(plain.is_some());
+                    }
                 }
             }
-            let hung = Hung::new(&holds, &bodies, &movers);
+            let hung = Hung::new(holds.iter(), &bodies, &movers);
             for mover in (0..).zip(movers.iter()).map(|(mover, _)| mover) {
                 for &object in &ids {
                     for (other, _) in (0..).zip(movers.iter()) {

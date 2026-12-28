@@ -25,8 +25,10 @@ object 00000002 Label
     align Left
     color e8ecf5
     order 22
+    shrinks true
     size 0.5
     text Label
+    width 8.8
 
 object 00000003 Value
   in 00000001
@@ -36,8 +38,10 @@ object 00000003 Value
     align Right
     color e8ecf5
     order 22
+    shrinks true
     size 0.5
     text Value
+    width 2
 
 object 00000004 Bar
   in 00000001

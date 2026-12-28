@@ -73,6 +73,12 @@ pub enum FileChange {
         path: String,
         content: Vec<u8>,
     },
+    /// Writes over a file that does not have to be text, which has to be `before`.
+    Replace {
+        path: String,
+        before: Vec<u8>,
+        after: Vec<u8>,
+    },
     /// Moves or renames a file or folder.
     Move {
         from: String,
@@ -205,6 +211,7 @@ impl FileChange {
                 is_free(folder, path)?;
                 write(folder, path, content)
             }
+            FileChange::Replace { path, before, after } => replace(folder, path, before, after),
             FileChange::Move { from, to } => rename(folder, from, to),
             FileChange::MakeFolder { path } => {
                 is_free(folder, path)?;
@@ -236,6 +243,7 @@ impl FileChange {
                 }
                 fs::remove_file(folder.path(path)).map_err(|error| format!("{path}: {error}"))
             }
+            FileChange::Replace { path, before, after } => replace(folder, path, after, before),
             FileChange::Move { from, to } => rename(folder, to, from),
             // Only works while it is empty.
             FileChange::MakeFolder { path } => {
@@ -306,6 +314,13 @@ fn is_free(folder: &Folder, path: &str) -> Result<(), String> {
 
 fn write(folder: &Folder, path: &str, content: &[u8]) -> Result<(), String> {
     folder.write(path, content).map_err(|error| format!("{path}: {error}"))
+}
+
+fn replace(folder: &Folder, path: &str, old: &[u8], new: &[u8]) -> Result<(), String> {
+    if !fs::read(folder.path(path)).is_ok_and(|now| now == old) {
+        return Err(format!("{path} was changed since then."));
+    }
+    write(folder, path, new)
 }
 
 fn rename(folder: &Folder, from: &str, to: &str) -> Result<(), String> {

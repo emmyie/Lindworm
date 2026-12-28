@@ -83,8 +83,7 @@ impl Points {
         {
             return Err(format!("point {place} is more than {} away", Points::FURTHEST.floor()));
         }
-        let mut exact: Vec<At> =
-            points.iter().map(|at| [i64::from(at.x.raw()), i64::from(at.y.raw())]).collect();
+        let mut exact: Vec<At> = points.iter().map(|at| [at.x.raw(), at.y.raw()]).collect();
         if let Some(lines) = crossing(&exact) {
             let [first, second] = lines.map(|start| start as u32 + 1);
             let [first_end, second_end] = [first, second].map(|start| start % count + 1);
@@ -97,7 +96,7 @@ impl Points {
             exact.reverse();
         }
         let exact = without_flat(&exact);
-        let corners = exact.iter().map(|at| at.map(|part| Fx::from_raw(part as i32)));
+        let corners = exact.iter().map(|at| at.map(Fx::from_raw));
         let corners: Vec<Vec2> = corners.map(|[x, y]| Vec2::new(x, y)).collect();
         let furthest = corners
             .iter()

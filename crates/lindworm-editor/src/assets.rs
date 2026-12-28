@@ -13,10 +13,12 @@ use lindworm_player::{Fonts, Pictures};
 use lindworm_world::{GameSettings, Sheet, SoundFile};
 
 use crate::browse::Browse;
-use crate::checks::{texts_with_pictures, uses_of_assets};
+use crate::checks::{texts_with_pictures, uses_of_assets, with_new_pictures};
 use crate::code::mentions::Named;
+use crate::import;
+use crate::languages::renaming_in_braces;
 use crate::project::files::{is_within, join, moved, name, parent};
-use crate::project::{FileChange, FileEntry, Folder};
+use crate::project::{FileChange, FileEntry, Folder, OnDisk};
 use crate::stage;
 use crate::view;
 use crate::workspace::{Focus, Workspace};
@@ -115,6 +117,8 @@ type Stamp = (Option<SystemTime>, u64);
 pub struct KnownFiles {
     /// With the reason why a file cannot be used.
     files: BTreeMap<String, (Stamp, Option<String>)>,
+    /// Goes up when a file is loaded or gone.
+    version: u64,
 }
 
 impl KnownFiles {
@@ -130,29 +134,36 @@ impl KnownFiles {
         self.files.get(name)?.1.as_deref()
     }
 
+    /// Changes together with the files.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     /// Loads what is new or has changed. `load` gets nothing for a file that is gone.
     pub fn refresh(
         &mut self,
         asset: Asset,
         folder: &Folder,
-        files: &[FileEntry],
+        on_disk: &OnDisk,
         mut load: impl FnMut(&str, Option<&[u8]>) -> Result<(), String>,
     ) {
+        let files = &on_disk.files;
         let names: BTreeSet<&str> = files.iter().filter_map(|file| asset.name_of(file)).collect();
         self.files.retain(|name, _| {
             let is_there = names.contains(name.as_str());
             if !is_there {
                 _ = load(name, None);
+                self.version += 1;
             }
             is_there
         });
         for name in names {
             let path = folder.path(asset.folder()).join(name);
-            let Ok(data) = path.metadata() else { continue };
-            let stamp = (data.modified().ok(), data.len());
+            let Some(&stamp) = on_disk.stamps.get(&join(asset.folder(), name)) else { continue };
             if self.files.get(name).is_some_and(|(known, _)| *known == stamp) {
                 continue;
             }
+            self.version += 1;
             let file = fs::read(&path).map_err(|error| error.to_string());
             let problem = file.and_then(|file| load(name, Some(&file))).err();
             self.files.insert(name.to_owned(), (stamp, problem));
@@ -199,6 +210,13 @@ impl Workspace {
 
     /// Copies pictures, sounds and fonts into the project.
     pub fn add_files(&mut self, files: &[PathBuf]) {
+        // Maps of other programs become scenes.
+        let (maps, files): (Vec<&PathBuf>, Vec<&PathBuf>) =
+            files.iter().partition(|file| import::is_map(file));
+        maps.iter().for_each(|map| self.import_map(map));
+        if files.is_empty() {
+            return;
+        }
         let mut changes = Vec::new();
         let mut added: Vec<String> = Vec::new();
         let mut problems = Vec::new();
@@ -328,6 +346,8 @@ impl Workspace {
                 texts.retain(|text| renamed.iter().any(|(old, _)| text.shows(old)));
                 texts.iter().map(|text| text.renamed(renamed)).collect()
             }));
+            let renamed_in = |text: &str| with_new_pictures(text, renamed);
+            changes.extend(renaming_in_braces(self.document.all(), self.tables(), renamed_in));
             let game = &self.document.all().game;
             if let Some(icon) = new_name(&game.icon) {
                 let game = GameSettings { icon: icon.clone(), ..game.clone() };
@@ -347,12 +367,17 @@ impl Workspace {
     /// The names of the objects that use what is in a file or folder.
     pub fn users_of(&self, asset: Asset, path: &str) -> Vec<String> {
         let names = self.assets_in(asset, path);
-        self.named_in_every_scene(|scene| {
+        let mut users = self.named_in_every_scene(|scene| {
             let found = uses_of_assets(asset, scene, self.components());
             let found = found.filter(|found| names.iter().any(|name| name == found.name));
             let mut objects: Vec<u32> = found.map(|found| found.object.id).collect();
             objects.dedup();
             objects
-        })
+        });
+        for name in &names {
+            let rows = self.rows_that_use(&asset.field(), name).into_iter();
+            users.extend(rows.map(|(table, row)| format!("{row} in {table}")));
+        }
+        users
     }
 }

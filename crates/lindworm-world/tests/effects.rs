@@ -3,9 +3,10 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Angle, AreaForm, Button, Camera, Color, Does, Dot, Ease, EntityId, Form, Fx, Game, Lifetime,
-    Look, Overlay, Pad, Particles, Picture, Pin, Place, Plays, Project, PushButton, Rng, Scene,
-    Shape, Side, Stack, Swarm, Tick, Transition, Tween, Vec2, fx, vec2,
+    Angle, AreaForm, Button, Camera, Color, Does, Dot, Ease, EntityId, Follower, Form, Fx, Game,
+    Lifetime, Look, Overlay, Pad, Particles, Pathfinder, Picture, Pin, Place, Plays, Project,
+    PushButton, Rail, Rng, Rope, Scene, Shape, Side, Stack, Swarm, Tick, Trail, Transition, Tween,
+    Vec2, fx, vec2,
 };
 use lindworm_run::peers::check_wrong_guesses;
 use lindworm_run::{Recording, check_independent, check_rebuild, check_rollback, play};
@@ -252,6 +253,45 @@ fn a_lifetime_of_nothing_waits_for_the_last_particle() {
 }
 
 #[test]
+fn a_swarm_has_the_corners_of_its_form() {
+    // The corners are shared between all swarms of a form, so they must be exactly the ones
+    // that the form has, as a shape of it would get them without a mirror.
+    let one = Vec2::new(Fx::ONE, Fx::ONE);
+    let forms = [
+        Form::Box,
+        Form::Round,
+        Form::Capsule,
+        Form::Triangle,
+        Form::Ramp,
+        Form::Diamond,
+        Form::Hexagon,
+        Form::Free,
+    ];
+    for form in forms {
+        let (run, id) = emitting(Particles { form, ..plain() }, 0);
+        let swarm = Swarm::of(&run.world.blocks(), id).unwrap();
+        let expected = form.outline(one, &lindworm::Points::default(), one).corners;
+        assert_eq!(swarm.corners.as_ref(), expected.as_slice(), "{form:?}");
+    }
+}
+
+#[test]
+fn swarms_of_one_form_share_their_corners() {
+    let (mut run, _) = emitting(Particles { form: Form::Triangle, ..plain() }, 0);
+    let second = run.world.objects.add("Emitter");
+    run.world.place.set(second, Place::default());
+    run.world.particles.set(second, Particles { form: Form::Triangle, ..plain() });
+    let picture = run.world.picture();
+    let corners = picture.items.iter().filter_map(|item| match &item.look {
+        Look::Particles(swarm) => Some(&swarm.corners),
+        _ => None,
+    });
+    let mut corners = corners;
+    let (a, b) = (corners.next().unwrap(), corners.next().unwrap());
+    assert!(std::sync::Arc::ptr_eq(a, b), "the corners are not shared");
+}
+
+#[test]
 fn they_fly_where_the_object_points_and_fall_down() {
     let particles = Particles { burst: 1, speed: fx!(6), gravity: fx!(4), ..plain() };
     let (mut run, id) = emitting(particles, 0);
@@ -440,8 +480,9 @@ fn no_value_is_too_large() {
         let low = Fx::MIN;
         let particles = Particles {
             on: flip(),
-            rate: any(low),
-            burst: any(low).floor(),
+            // As many as fit into memory can come at the same time.
+            rate: any(low).min(fx!(32767)),
+            burst: any(low).floor().min(32_767),
             seconds: any(low),
             life: any(low),
             vary: any(low),
@@ -492,11 +533,94 @@ fn no_value_is_too_large() {
             ..Transition::default()
         };
         world.transition.set(through, transition);
+        world.rail.set(
+            id,
+            Rail {
+                at: Vec2::new(any(low), any(low)),
+                direction: any(low),
+                spring: any(low),
+                limited: flip(),
+                lowest: any(low),
+                highest: any(low),
+                motor_speed: any(low),
+                motor_force: any(low),
+                breaks_at: any(low),
+                ..Rail::default()
+            },
+        );
+
+        world.camera.set(
+            id,
+            Camera {
+                height: any(low).max(fx!(0.001)),
+                bloom: any(low),
+                delay: any(low),
+                follow: Some(through),
+                ..Camera::default()
+            },
+        );
+        world.pathfinder.set(
+            id,
+            Pathfinder {
+                speed: any(low),
+                stops_at: any(low),
+                grip: any(low),
+                width: any(low).max(fx!(0.001)),
+                jump: any(low),
+                ..Pathfinder::default()
+            },
+        );
+        world
+            .follower
+            .set(id, Follower { speed: any(low), start: any(low), ..Follower::default() });
+        world
+            .trail
+            .set(id, Trail { life: any(low), width: any(low).max(fx!(0.001)), ..Trail::default() });
         for _ in 0..5 {
             step(&mut run, 1);
             run.world.picture();
         }
     }
+}
+
+/// A rope longer than numbers can say is held at the most pieces and does not end the run.
+/// Ends far apart ask for the same, without a length written down.
+#[test]
+fn a_rope_too_long_for_numbers_is_held() {
+    let mut run = start("");
+    let id = run.world.objects.add("Rope");
+    run.world.place.set(id, Place::default());
+    run.world.rope.set(id, Rope { length: Fx::MAX, ..Rope::default() });
+    let far = run.world.objects.add("Far");
+    run.world.place.set(far, Place::at(Vec2::new(fx!(1000000000), fx!(-1000000000))));
+    run.world.rope[id].to = Some(far);
+    for _ in 0..2 {
+        step(&mut run, 1);
+        run.world.picture();
+    }
+    assert!(run.world.objects.get(id).is_some(), "the rope came off");
+}
+
+/// A loose rope between the furthest places looks strange and does not end the run.
+/// No tick is stepped, so that no cord exists and the ends are what is drawn.
+#[test]
+fn a_loose_rope_at_the_furthest_places_is_held() {
+    let mut run = start("");
+    let id = run.world.objects.add("Rope");
+    run.world.place.set(id, Place::default());
+    run.world.rope.set(
+        id,
+        Rope {
+            loose: true,
+            length: Fx::MAX,
+            there: Vec2::new(Fx::MAX, Fx::MAX),
+            ..Rope::default()
+        },
+    );
+    for _ in 0..2 {
+        run.world.picture();
+    }
+    assert!(run.world.objects.get(id).is_some(), "the rope came off");
 }
 
 #[test]
@@ -1292,6 +1416,35 @@ fn an_object_can_have_any_number_of_particles() {
     run.world.particles[id].throw(100_000);
     step(&mut run, 1);
     assert_eq!(run.world.particles[id].count(), 150_000 + 2 * 1000 / 60);
+    // Far more than the editor offers must fit as well, and not be held at a low
+    // cap: all of a large throw comes in one tick.
+    let (mut run, id) = emitting(
+        Particles { rate: Fx::ZERO, life: fx!(10), vary: Fx::ZERO, ..Particles::default() },
+        0,
+    );
+    run.world.particles[id].throw(500_000);
+    step(&mut run, 1);
+    assert_eq!(run.world.particles[id].count(), 500_000);
+}
+
+/// A number too large for one tick is held at the cap and does not end the run.
+#[test]
+fn too_many_particles_in_a_tick_are_held() {
+    let many = Particles {
+        rate: Fx::MAX,
+        life: fx!(0.02),
+        vary: Fx::ZERO,
+        seconds: fx!(0.05),
+        ..Particles::default()
+    };
+    let (run, id) = emitting(many, 1);
+    let count = run.world.particles[id].count();
+    assert!(count <= 1_000_000 + 60, "{count} came in one tick");
+    let (mut run, id) = emitting(Particles::default(), 0);
+    run.world.particles[id].throw(2_000_000);
+    step(&mut run, 1);
+    let count = run.world.particles[id].count();
+    assert!(count <= 1_000_000 + 60, "{count} came in one throw");
 }
 
 /// Often nothing, so that the others have to do it alone. Otherwise a number as the editor

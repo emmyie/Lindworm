@@ -8,6 +8,7 @@ use crate::assets::Asset;
 use crate::checks::{uses_of_animations, uses_of_assets};
 use crate::code::mentions::{self, Mention, Named};
 use crate::names::title;
+use crate::outline::At;
 use crate::project::FileChange;
 use crate::project::files::name;
 use crate::stage;
@@ -74,7 +75,7 @@ impl Workspace {
     }
 
     /// Makes an object that shows a picture.
-    pub fn add_picture_object(&mut self, picture: &str, at: [f32; 2]) {
+    pub fn add_picture_object(&mut self, picture: &str, at: At) {
         let sheet = self.sheet_for_use(picture);
         let stem = name(picture).rsplit_once('.').map_or(picture, |(stem, _)| stem);
         let sprite = self.pictures.sprite(&sheet);

@@ -11,8 +11,9 @@ use std::{env, fs, process, thread};
 use lindworm_app::{Controls, Screen as Window};
 use lindworm_link::{DrawnLook, FieldKind, Inputs, Moment};
 use lindworm_plugin::Plugin;
+use lindworm_run::ENGINE_VERSION;
 use lindworm_ui::{Id, Shortcut, Theme, Ui};
-use lindworm_world::{Button, ENGINE_VERSION, Pad, Pads, Part};
+use lindworm_world::{Button, DataRow, Pad, Pads, Part, Piece, pieces};
 use serde_json::{Value, json};
 use theme_editor::ThemeEditor;
 
@@ -42,6 +43,9 @@ const EFFECTS: &str = include_str!("../../../docs/manual/effects.md");
 const PLAYERS: &str = include_str!("../../../docs/manual/players.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 const SOUND: &str = include_str!("../../../docs/manual/sound.md");
+const TABLES: &str = include_str!("../../../docs/manual/tables.md");
+const TRANSLATIONS: &str = include_str!("../../../docs/manual/translations.md");
+const WAYS: &str = include_str!("../../../docs/manual/ways.md");
 /// A little more than a tick of the game.
 const ONE_TICK: Duration = Duration::from_millis(17);
 
@@ -226,7 +230,8 @@ fn a_project_from_an_empty_folder_to_a_game_shared_with_an_ai() {
 /// that makes it twice as fast by now.
 fn share_the_project_with_an_ai(bench: &mut Bench) {
     let folder = bench.workspace.folder.root().to_owned();
-    let home = Home { folder, recent: Vec::new, kept: Default::default() };
+    let home =
+        Home { folder, recent: Vec::new, kept: Default::default(), calls: Default::default() };
     let ask = |tool: &str, arguments: Value| mcp::call(tool, &arguments, &home).expect(tool);
     assert_eq!(bench.workspace.runs.first().map(|run| run.listed.name.as_str()), Some("you-1"));
 
@@ -608,7 +613,10 @@ fn the_first_game_of_the_manual_works() {
         fs::write(bench.workspace.folder.code_path(file), code).unwrap();
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
-    let pages = [CODE, INPUT, INTERFACE, SOUND, EFFECTS, PLAYERS].join("\n");
+    // What comes before this in the page is a file of its own.
+    let (_, texts) = TRANSLATIONS.split_once("## Texts in code").expect("the examples");
+    let (_, ways) = WAYS.split_once("## Send them somewhere").expect("the examples");
+    let pages = [CODE, INPUT, INTERFACE, SOUND, EFFECTS, PLAYERS, texts, ways].join("\n");
     fs::write(recipes, examples_in(&pages)).unwrap();
     // Four of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
@@ -643,7 +651,77 @@ fn the_first_game_of_the_manual_works() {
         end > 0 && tick == end
     });
     assert_eq!(points(bench.workspace.run.moment().expect("a run")), 0);
+    add_the_table_of_the_manual(&mut bench);
+    translate_the_game_of_the_manual(&mut bench);
     bench.close();
+}
+
+/// Follows the first steps of the page about tables, which change the first game.
+fn add_the_table_of_the_manual(bench: &mut Bench) {
+    bench.perform(Action::PlayOrStop);
+    bench.workspace.new_table("Prizes", "src").unwrap();
+    let folder = &bench.workspace.folder;
+    for (file, code) in files_in(TABLES) {
+        fs::write(folder.code_path(file), code).unwrap();
+    }
+    let changed = TABLES.split("```rust\n").find(|part| part.starts_with("fn drop_a_star"));
+    let changed = changed.and_then(|part| part.split_once("```")).expect("the changed rule").0;
+    let rain = folder.read("src/rain.rs").unwrap();
+    let (before, _) = rain.split_once("fn drop_a_star").expect("the rule of the first game");
+    fs::write(folder.code_path("rain.rs"), format!("{before}{changed}")).unwrap();
+    let rows = [("comet", "3"), ("golden comet", "3")];
+    for (name, points) in rows {
+        let fields = vec![("points".to_owned(), points.to_owned())];
+        let row = DataRow { name: name.to_owned(), fields, ..DataRow::default() };
+        bench.workspace.add_row("prizes", None, row);
+    }
+    bench.wait_for("the table of the manual", |workspace| {
+        let info = workspace.table_info("prizes");
+        workspace.run.is_ready() && info.is_some_and(|info| info.fields.len() == 3)
+    });
+    bench.workspace.screen = Screen::Data;
+    bench.draw();
+    bench.perform(Action::PlayOrStop);
+    bench.wait_for("the first tick", |workspace| workspace.run.ticks().1 >= 1);
+    bench.steer_until("a caught comet", catch, |moment| points(moment) > 0);
+    assert_eq!(points(bench.workspace.run.moment().expect("a run")), 3);
+}
+
+fn in_letters(piece: &Piece) -> String {
+    match piece {
+        Piece::Letters(letters) => letters.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Follows the first steps of the page about other languages.
+fn translate_the_game_of_the_manual(bench: &mut Bench) {
+    bench.perform(Action::PlayOrStop);
+    for (file, code) in files_in(TRANSLATIONS) {
+        fs::write(bench.workspace.folder.code_path(file), code).unwrap();
+    }
+    let points = "{points} {points|one=star|other=stars}";
+    bench.wait_for("the text in the code", |workspace| {
+        let is_built = workspace.is_built() && workspace.run.is_settled();
+        is_built && workspace.texts().iter().any(|said| said.text == points)
+    });
+    bench.workspace.add_language("nl");
+    let sterren = "{points} {points|one=ster|other=sterren}";
+    assert!(TRANSLATIONS.contains(sterren));
+    bench.workspace.translate("nl", points, sterren);
+    bench.workspace.show_language("nl");
+    bench.workspace.screen = Screen::Data;
+    bench.draw();
+    bench.perform(Action::PlayOrStop);
+    bench.wait_for("the first tick", |workspace| workspace.run.ticks().1 >= 1);
+    let letters = |look: &DrawnLook| match look {
+        DrawnLook::Text(words) => pieces(&words.text).iter().map(in_letters).collect(),
+        _ => String::new(),
+    };
+    let is_dutch = |moment: &Moment| {
+        moment.views[0].items.iter().any(|item| letters(&item.look) == "0 sterren")
+    };
+    bench.steer_until("the Dutch words", |_| Inputs::default(), is_dutch);
 }
 
 /// `cargo build` leaves tests out, so the one that the manual shows needs this.

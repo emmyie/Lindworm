@@ -7,13 +7,16 @@ use lindworm_sim::{EntityId, Fx, Vec2, fx};
 use super::Interface;
 use super::layout::plus;
 use super::typing::begin;
-use crate::{ActionKind, Button, Keys, Sound, SoundFile};
+use crate::{ActionKind, Button, Does, Keys, Sound, SoundFile};
 
 /// The actions that move through an interface. A game that does not have them uses the
 /// arrow keys, Enter, Space and Escape.
 const MOVE: &str = "menu_move";
 pub const PRESS: &str = "menu_press";
 pub const BACK: &str = "menu_back";
+/// Turn the pages of tabs, in a game that has them.
+const NEXT_PAGE: &str = "menu_next_page";
+const LAST_PAGE: &str = "menu_last_page";
 
 /// Seconds until a direction that is held counts again, at first and later.
 const FIRST_WAIT: Fx = fx!(0.4);
@@ -37,6 +40,12 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
     if goes_back && interface.overlay[overlay].closes {
         interface.overlay[overlay].is_closing = true;
         play(interface, overlay, None);
+        return;
+    }
+    if let Some(first) = turn_pages(interface, overlay) {
+        follow(interface, first);
+        play_move(interface, overlay);
+        interface.overlay[overlay].chosen = Some(first);
         return;
     }
 
@@ -63,12 +72,107 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
 /// What is chosen, or what is highest up if that is gone.
 fn chosen_or_first(interface: &Interface, overlay: EntityId, choices: &[EntityId]) -> EntityId {
     let chosen = interface.overlay[overlay].chosen.filter(|id| choices.contains(id));
-    let highest = |id: &EntityId| {
-        let position = interface.place_of(*id).position;
-        (position.y.saturating_mul(-Fx::ONE), position.x)
+    let first = || highest(interface, choices.iter().copied());
+    // use_interface calls steer only for what top() handed out, and top() takes only an
+    // overlay whose choices are not empty, so there is always a first.
+    chosen.or_else(first).expect("the choices are not empty")
+}
+
+/// The one that is highest up, and of those the one furthest left.
+fn highest(interface: &Interface, among: impl Iterator<Item = EntityId>) -> Option<EntityId> {
+    among.min_by_key(|id| reading_order(interface, *id))
+}
+
+fn reading_order(interface: &Interface, id: EntityId) -> (Fx, Fx) {
+    let position = interface.place_of(id).position;
+    (position.y.saturating_mul(-Fx::ONE), position.x)
+}
+
+/// A page that can be turned to, after the tab that shows it.
+type Tab = (EntityId, EntityId);
+
+/// Turns to the page before or after, if the player asks for that. Returns what is chosen
+/// then: the first choice on that page, or else the first of the whole overlay.
+fn turn_pages(interface: &mut Interface, overlay: EntityId) -> Option<EntityId> {
+    let keys = interface.keys_for(overlay);
+    let (next, last) = (is_pressed(keys, NEXT_PAGE, &[]), is_pressed(keys, LAST_PAGE, &[]));
+    if next == last {
+        return None;
+    }
+    let (pages, tabs) = turned(interface, overlay)?;
+    let shown = interface.pages[pages].shown;
+    let at = tabs.iter().position(|(_, page)| Some(*page) == shown);
+    let to = match at {
+        Some(at) if next => (at + 1) % tabs.len(),
+        Some(at) => (at + tabs.len() - 1) % tabs.len(),
+        None if next => 0,
+        None => tabs.len() - 1,
     };
-    let first = || choices.iter().copied().min_by_key(highest);
-    chosen.or_else(first).expect("an overlay with the keys has choices")
+    let page = tabs[to].1;
+    if Some(page) == shown {
+        return None;
+    }
+    interface.pages[pages].shown = Some(page);
+    let choices = interface.choices_in(overlay);
+    if choices.is_empty() {
+        // Without anything to choose, nothing would turn back either.
+        interface.pages[pages].shown = shown;
+        return None;
+    }
+    let is_on_it = |id: &EntityId| interface.objects.parents(*id).any(|outer| outer == page);
+    let on_page = highest(interface, choices.iter().copied().filter(is_on_it));
+    on_page.or_else(|| highest(interface, choices.iter().copied()))
+}
+
+/// The pages of an overlay that turn, with their tabs. Of several, those whose first tab is
+/// highest up.
+fn turned(interface: &mut Interface, overlay: EntityId) -> Option<(EntityId, Vec<Tab>)> {
+    let is_here = |id: &EntityId| {
+        interface.overlay_of(*id) == Some(overlay) && !interface.showing().is_hidden(*id)
+    };
+    let groups: Vec<EntityId> = interface.pages.ids().into_iter().filter(is_here).collect();
+    let mut found = Vec::new();
+    for pages in groups {
+        let tabs = tabs_of(interface, overlay, pages);
+        if !tabs.is_empty() {
+            found.push((pages, tabs));
+        }
+    }
+    found.into_iter().min_by_key(|(_, tabs)| reading_order(interface, tabs[0].0))
+}
+
+/// Those of the pages that a player can turn to, in the order of their tabs as they are read.
+/// A tab is a button outside of the pages that shows one of them: what cannot be clicked,
+/// cannot be turned to. Pages without any such button have the order of their IDs, and are
+/// their own tabs.
+fn tabs_of(interface: &mut Interface, overlay: EntityId, pages: EntityId) -> Vec<Tab> {
+    let all = interface.objects.children(pages);
+    let is_locked = |page: EntityId| interface.drawing.get(page).is_some_and(|it| it.hidden);
+    let is_outside = |id: EntityId| !interface.objects.parents(id).any(|outer| outer == pages);
+    let buttons = interface.button.iter().filter_map(|(id, button)| {
+        let page = button.page.filter(|_| button.does == Does::ShowPage)?;
+        (all.contains(&page) && is_outside(id)).then_some((id, button.off, page))
+    });
+    let buttons: Vec<(EntityId, bool, EntityId)> = buttons.collect();
+    if buttons.is_empty() {
+        let open = all.iter().filter(|page| !is_locked(**page));
+        return open.map(|page| (*page, *page)).collect();
+    }
+    let can_click = |(id, off, page): &(EntityId, bool, EntityId)| {
+        let is_here = interface.overlay_of(*id) == Some(overlay);
+        !off && !is_locked(*page) && is_here && !interface.showing().is_hidden(*id)
+    };
+    let tabs = buttons.into_iter().filter(can_click).map(|(id, _, page)| (id, page));
+    let mut tabs: Vec<Tab> = tabs.collect();
+    tabs.sort_by_key(|(tab, _)| reading_order(interface, *tab));
+    // Of several buttons for a page, the first one counts.
+    let mut seen = Vec::new();
+    tabs.retain(|(_, page)| {
+        let is_new = !seen.contains(page);
+        seen.push(*page);
+        is_new
+    });
+    tabs
 }
 
 pub fn is_pressed(keys: &Keys, action: &str, others: &[Button]) -> bool {

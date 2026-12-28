@@ -234,6 +234,35 @@ fn a_floor_and_a_wall_of_the_same_form_are_two_touches() {
     assert_eq!(world.touches.of(corner).count(), 2);
 }
 
+/// Also a capsule that is as wide as it is high, which is a circle with another name.
+#[test]
+fn every_form_holds_every_other_one() {
+    let kinds = [
+        form(Form::Box, vec2!(1, 1)),
+        form(Form::Round, vec2!(1, 1)),
+        form(Form::Capsule, vec2!(1, 1)),
+        form(Form::Capsule, vec2!(1, 0.6)),
+        form(Form::Triangle, vec2!(1, 1)),
+        form(Form::Ramp, vec2!(1, 1)),
+        form(Form::Diamond, vec2!(1, 1)),
+        form(Form::Hexagon, vec2!(1, 1)),
+        free("-0.5 -0.5, 0.5 -0.5, 0.5 0.5, -0.5 0.5"),
+    ];
+    for lower in &kinds {
+        for upper in &kinds {
+            let mut world = World::empty(0);
+            let below = fixed(&mut world, vec2!(0, 0), lower.clone());
+            let id = loose(&mut world, vec2!(0, 1.5), upper.clone());
+            let touched = (0..60).any(|_| {
+                step(&mut world);
+                world.touches.between(id, below).is_some()
+            });
+            assert!(touched, "{:?} fell through {:?}", upper.form, lower.form);
+            assert!(world.place[id].position.y > fx!(0.3));
+        }
+    }
+}
+
 /// Thin and pointed things too, wherever they are hit.
 #[test]
 fn nothing_leaves_a_closed_room() {
@@ -276,8 +305,9 @@ fn nothing_leaves_a_closed_room() {
             step(&mut world);
             for id in &all {
                 let inner = world.place[room].inner_point(world.place[*id].position);
-                let is_inside =
-                    (fx!(1)..fx!(15)).contains(&inner.x) && (fx!(1)..fx!(9)).contains(&inner.y);
+                // The middle of a ramp is on its slope, and what lies there sinks in a little.
+                let is_inside = (fx!(0.99)..fx!(15.01)).contains(&inner.x)
+                    && (fx!(0.99)..fx!(9.01)).contains(&inner.y);
                 let kind = &world.collider[*id];
                 assert!(is_inside, "turned {turn}, tick {tick}: {inner:?} of {kind:?}");
             }
@@ -315,7 +345,7 @@ fn a_shape_is_drawn_where_its_collider_is() {
     let item = world.picture().items.remove(0);
     assert_eq!((item.center, item.half), (vec2!(4, 1), vec2!(4, 1)));
     let Look::Shape { corners, .. } = item.look else { panic!("it is a shape") };
-    assert_eq!(corners, [vec2!(1, -1), vec2!(-1, -1), vec2!(-1, 1)]);
+    assert_eq!(*corners, [vec2!(1, -1), vec2!(-1, -1), vec2!(-1, 1)]);
 }
 
 const SCENE: &str = "lindworm-scene 1
@@ -375,7 +405,7 @@ fn runs_with_free_forms_repeat_exactly() {
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(600);
-    assert_eq!(end.hash(), 0x5de4_1b25_684e_40bc, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0x7c0e_73bc_a59d_b327, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }

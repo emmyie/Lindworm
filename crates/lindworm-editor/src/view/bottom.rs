@@ -170,6 +170,8 @@ fn show_finding(
             Goal::File(asset, name) => show_file(workspace, *asset, name),
             Goal::Tick(tick) => workspace.run.show(*tick),
             Goal::GameSettings => workspace.view.wants_game_settings = true,
+            Goal::Row(table, row) => super::show_row(workspace, table, row),
+            Goal::Text(text) => super::show_text(workspace, text),
         }
     }
 
@@ -253,9 +255,12 @@ fn show_log(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     let id = Id::new("log");
     let fits = show_filter(ui, id, row, &mut workspace.view.log_filter);
     let log = workspace.run.log();
-    let lines: Vec<&(u32, String)> = log.iter().filter(|(_, line)| fits(line)).collect();
+    let found = &mut workspace.view.log_found;
+    found.follow(log, workspace.run.log_version(), &workspace.view.log_filter, fits);
+    let lines = &found.places;
     let copied = copy_button(ui, row, || {
-        let lines = lines.iter().map(|(tick, line)| format!("{tick}: {line}"));
+        let lines = lines.iter().map(|&place| &log[place]);
+        let lines = lines.map(|(tick, line)| format!("{tick}: {line}"));
         lines.collect::<Vec<_>>().join("\n")
     });
     if lines.is_empty() {
@@ -269,7 +274,7 @@ fn show_log(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     let shown = (workspace.run.phase() == Phase::Frozen).then(|| workspace.run.ticks().0);
     let mut clicked = None;
     show_lines(ui, id, area, lines.len(), &mut workspace.view.log_lines, |ui, number, row| {
-        let (tick, line) = lines[number];
+        let (tick, line) = &log[lines[number]];
         let is_shown = shown == Some(*tick);
         let back = row.inset(6.0, 0.0);
         if ui.hovers(back) || is_shown {
@@ -289,6 +294,35 @@ fn show_log(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     }
     if let Some(tick) = clicked {
         workspace.run.show(tick);
+    }
+}
+
+/// The lines of the log that have what is typed. They are found as they come, so that a long
+/// log is not searched in every frame.
+#[derive(Default)]
+pub struct Found {
+    filter: String,
+    version: u32,
+    /// How many lines of the log were looked at.
+    upto: usize,
+    /// Where those are that fit.
+    places: Vec<usize>,
+}
+
+impl Found {
+    fn follow(
+        &mut self,
+        log: &[(u32, String)],
+        version: u32,
+        filter: &str,
+        fits: impl Fn(&str) -> bool,
+    ) {
+        if self.filter != filter || self.version != version || self.upto > log.len() {
+            *self = Found { filter: filter.to_owned(), version, ..Found::default() };
+        }
+        let new = (self.upto..log.len()).filter(|&place| fits(&log[place].1));
+        self.places.extend(new);
+        self.upto = log.len();
     }
 }
 
@@ -371,7 +405,9 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     bar.cut_right(18.0);
     if let Some([x, y]) = workspace.view.scene.mouse.filter(|_| workspace.screen == Screen::Scene) {
         let place = format!("{}, {}", decimal(x, 2), decimal(y, 2));
-        ui.text_at(bar.cut_right(110.0), &place, Style::Small, ui.theme.muted, 1.0);
+        // Wider for places far away, but never so narrow that it moves with every digit.
+        let width = ui.text_width(&place, Style::Small).max(110.0);
+        ui.text_at(bar.cut_right(width), &place, Style::Small, ui.theme.muted, 1.0);
         bar.cut_right(18.0);
     }
 
@@ -422,7 +458,7 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                 .map(|action| workspace.commands.key(action));
             return format!("The game gets your keys. {freeze} freezes it, {stop} stops it.");
         }
-        (Screen::Scene | Screen::Code | Screen::Input, Focus::Tree)
+        (Screen::Scene | Screen::Code | Screen::Input | Screen::Data, Focus::Tree)
             if !workspace.selection.is_empty() =>
         {
             "Shift selects up to a row, Ctrl one more. Drag to put objects into others."
@@ -451,6 +487,12 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         }
         (Screen::Input, _) => {
             "Hold a key or a button to see what it does. Play the game to try it out here."
+        }
+        (Screen::Data, _) if workspace.view.tables.shows_languages() => {
+            "Enter goes on to the next text, and Shift Enter starts a new line."
+        }
+        (Screen::Data, _) => {
+            "A dot marks a value that the row has itself. Shift and the wheel move the columns."
         }
         (Screen::Play, _) => return play_hint(workspace),
         (Screen::Scene, _) => match workspace.tool {
@@ -569,5 +611,23 @@ mod tests {
         assert_eq!(click(workspace, 3), 30, "there is no fourth line");
         workspace.view.log_filter = " caught".to_owned();
         assert_eq!([1, 0].map(|row| click(workspace, row)), [60, 7]);
+    }
+
+    #[test]
+    fn the_log_is_searched_as_it_grows() {
+        let line = |tick: u32, text: &str| (tick, text.to_owned());
+        let fits = |text: &str| text.contains("a");
+        let mut found = Found::default();
+        let mut log = vec![line(1, "a"), line(2, "b")];
+        found.follow(&log, 0, "a", fits);
+        log.push(line(3, "ab"));
+        found.follow(&log, 0, "a", fits);
+        assert_eq!(found.places, [0, 2]);
+        // Another run can have as many lines, or more.
+        let log = [line(1, "b"), line(2, "a"), line(3, "b")];
+        found.follow(&log, 1, "a", fits);
+        assert_eq!(found.places, [1]);
+        found.follow(&log, 1, "b", |text| text.contains("b"));
+        assert_eq!(found.places, [0, 2]);
     }
 }

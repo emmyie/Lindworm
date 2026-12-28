@@ -95,6 +95,8 @@ pub struct Run {
     process: Option<GameProcess>,
     is_ready: bool,
     components: Vec<ComponentInfo>,
+    /// The tables of data, with the fields of their rows.
+    tables: Vec<ComponentInfo>,
     phase: Phase,
 
     /// Counts the runs, so that a new one is not saved over the last.
@@ -140,6 +142,9 @@ pub struct Run {
 
     /// The run must be repeated, because its scene or its program changed.
     must_repeat: bool,
+    /// The scene changed, and [`Run::change_scene`] brings it once the game can take it.
+    /// Until then the run stands still.
+    awaits_scene: bool,
     must_show: bool,
     open_questions: u32,
     last_answer: Instant,
@@ -162,6 +167,8 @@ pub struct Run {
     pub issues: Vec<IssueInfo>,
     strays_from: Option<u32>,
     log: Vec<(u32, String)>,
+    /// Goes up when lines of the log go away, so that it is not only longer than before.
+    log_version: u32,
     speed: Speed,
     news: News,
     output: Vec<String>,
@@ -180,6 +187,7 @@ impl Run {
             process: None,
             is_ready: false,
             components: Vec::new(),
+            tables: Vec::new(),
             phase: Phase::Stopped,
             number: 0,
             name: None,
@@ -203,6 +211,7 @@ impl Run {
             window: None,
             is_slow: false,
             must_repeat: false,
+            awaits_scene: false,
             must_show: false,
             open_questions: 0,
             last_answer: Instant::now(),
@@ -218,6 +227,7 @@ impl Run {
             issues: Vec::new(),
             strays_from: None,
             log: Vec::new(),
+            log_version: 0,
             speed: Speed::default(),
             news: News::default(),
             output: Vec::new(),
@@ -271,12 +281,16 @@ impl Run {
     /// Whether the game has nothing left to do.
     #[cfg(test)]
     pub fn is_settled(&self) -> bool {
-        let is_up_to_date = self.phase == Phase::Stopped || !self.must_repeat;
+        let is_up_to_date = self.phase == Phase::Stopped || !self.must_repeat && !self.awaits_scene;
         self.is_ready && self.open_questions == 0 && is_up_to_date
     }
 
     pub fn components(&self) -> &[ComponentInfo] {
         &self.components
+    }
+
+    pub fn tables(&self) -> &[ComponentInfo] {
+        &self.tables
     }
 
     pub fn components_mut(&mut self) -> &mut [ComponentInfo] {
@@ -312,8 +326,22 @@ impl Run {
         self.is_ready = true;
     }
 
+    /// The same for its tables of data.
+    #[cfg(test)]
+    pub fn know_tables(&mut self, tables: Vec<ComponentInfo>) {
+        self.tables = tables;
+        self.is_ready = true;
+    }
+
     pub fn moment(&self) -> Option<&Moment> {
         self.moment.as_ref().filter(|_| self.phase != Phase::Stopped)
+    }
+
+    /// Shows this moment, as if a game that stands still had sent it.
+    #[cfg(test)]
+    pub fn show_moment(&mut self, moment: Moment) {
+        self.phase = Phase::Frozen;
+        self.receive_moment(moment);
     }
 
     /// The first check of the game that did not hold in this run.
@@ -341,6 +369,10 @@ impl Run {
 
     pub fn log(&self) -> &[(u32, String)] {
         &self.log
+    }
+
+    pub fn log_version(&self) -> u32 {
+        self.log_version
     }
 
     /// Whole lines that the game printed. The last one may not be complete.
@@ -431,6 +463,7 @@ impl Run {
         self.wish = None;
         self.sent_away.clear();
         self.log.clear();
+        self.log_version += 1;
         self.speed.replace(Vec::new());
         self.output.clear();
         self.is_after_loss = false;
@@ -444,6 +477,7 @@ impl Run {
         self.is_watching = false;
         self.window = None;
         self.must_repeat = true;
+        self.awaits_scene = false;
         self.must_show = false;
         self.clock = Duration::ZERO;
         self.failure = None;
@@ -464,6 +498,7 @@ impl Run {
             self.failure = None;
         }
         self.phase = Phase::Stopped;
+        self.awaits_scene = false;
         self.is_watching = false;
         self.watched = None;
         self.traces = None;
@@ -549,6 +584,7 @@ impl Run {
             inputs.truncate(tick as usize);
         }
         self.log.retain(|(logged, _)| *logged <= tick);
+        self.log_version += 1;
         self.speed.cut(tick);
         self.tick = tick;
         self.traces = None;
@@ -617,6 +653,7 @@ impl Run {
 
     /// Repeats the run with a changed scene. `actions` are those that are in it.
     pub fn change_scene(&mut self, scene: String, actions: &Actions) {
+        self.awaits_scene = false;
         if self.phase != Phase::Stopped && self.scene != scene {
             self.scene = scene;
             if !actions.reads_like(&self.actions) {
@@ -626,6 +663,16 @@ impl Run {
             self.is_after_loss = false;
             self.must_repeat = true;
         }
+    }
+
+    /// The scene of the run is not the one of the editor anymore.
+    pub fn expect_scene(&mut self) {
+        self.awaits_scene = true;
+    }
+
+    /// Whether the scene should be brought now.
+    pub fn wants_scene(&self) -> bool {
+        self.awaits_scene && self.open_questions == 0
     }
 
     fn translate_inputs(&mut self, actions: &Actions) {
@@ -726,9 +773,9 @@ impl Run {
             return;
         }
         self.tell_window(window);
-        if self.must_repeat {
+        if self.must_repeat || self.awaits_scene {
             // One at a time, because every step of a drag changes the scene.
-            if self.open_questions == 0 {
+            if self.open_questions == 0 && !self.awaits_scene {
                 self.repeat();
             }
         } else if self.phase == Phase::Running {
@@ -860,8 +907,9 @@ impl Run {
 
     fn receive_message(&mut self, message: FromGame) {
         match message {
-            FromGame::Ready { components, rules, .. } => {
+            FromGame::Ready { components, tables, rules, .. } => {
                 self.components = components;
+                self.tables = tables;
                 self.speed = Speed::new(rules);
                 self.is_ready = true;
             }
@@ -878,24 +926,18 @@ impl Run {
             FromGame::Working => {}
             FromGame::Repeated { log, times } => {
                 self.log = log;
+                self.log_version += 1;
                 self.speed.replace(times);
             }
             FromGame::Traces(traces) => {
-                self.can_extend = self.has_new_traces();
+                self.can_extend = self.has_new_traces(traces.goes_on);
                 self.traces = Some(traces);
             }
-            FromGame::MoreTraces(more) => {
-                let is_new = self.has_new_traces() && self.can_extend;
-                let known = self.traces.as_mut().filter(|_| is_new);
-                if !known.is_some_and(|known| known.append(more)) {
-                    // Such as an object that lost a component. All of it is needed.
-                    self.can_extend = false;
-                    self.must_trace = true;
-                }
-            }
+            FromGame::MoreTraces(more) => self.add_traces(|known| known.append(more)),
+            FromGame::EarlierTraces(earlier) => self.add_traces(|known| known.prepend(earlier)),
             // They were about the run before it changed.
             FromGame::TracesDropped => {
-                self.has_new_traces();
+                self.has_new_traces(false);
                 self.must_trace = true;
             }
             FromGame::Moment(moment) => self.receive_moment(*moment),
@@ -912,11 +954,25 @@ impl Run {
     }
 
     /// Counts an answer. Returns whether it is about the run as it is now.
-    fn has_new_traces(&mut self) -> bool {
-        self.open_traces = self.open_traces.saturating_sub(1);
+    /// Whether an answer about graphs is about the run as it is now. One that `goes_on` is
+    /// followed by the rest of the same answer.
+    fn has_new_traces(&mut self, goes_on: bool) -> bool {
         let is_new = self.old_traces == 0;
-        self.old_traces = self.old_traces.saturating_sub(1);
+        if !goes_on {
+            self.open_traces = self.open_traces.saturating_sub(1);
+            self.old_traces = self.old_traces.saturating_sub(1);
+        }
         is_new
+    }
+
+    /// Adds more ticks to the graphs, if they fit.
+    fn add_traces(&mut self, add: impl FnOnce(&mut Traces) -> bool) {
+        let is_new = self.has_new_traces(false) && self.can_extend;
+        if !self.traces.as_mut().filter(|_| is_new).is_some_and(add) {
+            // Such as an object that lost a component. All of it is needed.
+            self.can_extend = false;
+            self.must_trace = true;
+        }
     }
 
     fn receive_moment(&mut self, mut moment: Moment) {
@@ -1079,6 +1135,8 @@ fn has_graph(kind: &FieldKind) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use lindworm_link::ObjectInfo;
     use lindworm_world::Pad;
 
@@ -1216,8 +1274,9 @@ mod tests {
     fn an_id_that_means_another_object_is_no_longer_watched() {
         let moment = |name: &str| {
             let (id, scene_id, name) = (7, Some(1), name.to_owned());
-            let object = ObjectInfo { id, scene_id, name, part_of: None, parent: None };
-            Moment { objects: vec![object], ..Moment::default() }
+            let (part_of, parent, far_away) = (None, None, false);
+            let object = ObjectInfo { id, scene_id, name, part_of, parent, far_away };
+            Moment { objects: Arc::new(vec![object]), ..Moment::default() }
         };
         let mut run = Run::new(Path::new("."));
         run.phase = Phase::Frozen;
@@ -1284,10 +1343,28 @@ mod tests {
     }
 
     #[test]
+    fn the_older_ticks_of_long_graphs_come_after_the_newest() {
+        let traces = |first: u32, ticks: u32, goes_on: bool| {
+            let path = (first..first + ticks).map(|tick| Some([f64::from(tick), 0.0])).collect();
+            Traces { object: 7, first, path, fields: Vec::new(), goes_on }
+        };
+        let mut run = Run::new(Path::new("."));
+        (run.phase, run.watched) = (Phase::Frozen, Some(7));
+        run.moment = Some(Moment { tick: 9, end: 9, ..Moment::default() });
+        run.ask_for_traces();
+        run.receive_message(FromGame::Traces(traces(4, 6, true)));
+        assert_eq!((run.open_traces, run.traced_up_to()), (1, None), "the rest is to come");
+        run.receive_message(FromGame::EarlierTraces(traces(0, 4, false)));
+        assert_eq!((run.open_traces, run.must_trace), (0, false));
+        let all = run.traces().expect("there are graphs");
+        assert_eq!((all.first, all.path.len(), all.goes_on), (0, 10, false));
+    }
+
+    #[test]
     fn a_step_only_adds_a_tick_to_the_graphs() {
         let traces = |first: u32, ticks: usize| {
-            let path = (0..ticks).map(|tick| Some([first as f32 + tick as f32, 0.0])).collect();
-            Traces { object: 7, first, path, fields: Vec::new() }
+            let path = (0..ticks).map(|tick| Some([f64::from(first) + tick as f64, 0.0])).collect();
+            Traces { object: 7, first, path, fields: Vec::new(), goes_on: false }
         };
         let mut run = Run::new(Path::new("."));
         (run.phase, run.watched) = (Phase::Frozen, Some(7));

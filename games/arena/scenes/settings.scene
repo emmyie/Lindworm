@@ -47,6 +47,14 @@ object 00000021 List
     shows 15
     thumb 00000023
 
+object 00000034 Language
+  from parts/setting
+  in 00000021
+  place
+  picker
+    label Language
+    sets Language
+
 object 00000005 Picture
   in 00000021
   place

@@ -8,6 +8,7 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+lindworm-crew.workspace = true
 lindworm-derive.workspace = true
 lindworm-sim.workspace = true
 

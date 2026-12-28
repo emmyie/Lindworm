@@ -16,6 +16,7 @@ mod game_rows;
 mod hand;
 mod input;
 mod inspector;
+mod languages;
 pub mod paint;
 pub mod painting;
 pub mod parts;
@@ -33,6 +34,8 @@ mod sound;
 mod speed;
 mod start;
 mod stats;
+mod tables;
+mod tile_cells;
 mod tile_marks;
 mod timeline;
 mod toast;
@@ -48,6 +51,7 @@ use lindworm_ui::{Entry, Icon, Id, Rect, Tab, Ui};
 
 use crate::actions::{self, Action, ActionInfo, Request};
 use crate::assets::Asset;
+use crate::outline::At;
 use crate::plugins::Plugins;
 use crate::run::Phase;
 use crate::stage::Window;
@@ -59,10 +63,12 @@ pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, hold_mouse, input, nothing_held};
 pub use game_rows::GamePage;
+pub use languages::show_text;
 pub use search::Search;
 pub use settings::{Outcome, Reach, SettingsWindow};
 pub use sound::length;
 pub use start::{StartRequest, StartScreen};
+pub use tables::show_row;
 pub use tree::find as find_object;
 
 const TOP_BAR: f32 = 42.0;
@@ -82,6 +88,9 @@ pub struct ViewState {
     pub colliders: bool,
     /// The shape of the window in which the scene shows interfaces.
     pub window: Window,
+    /// The code of the language that the scene and new runs are shown in. If it is empty, it
+    /// is that of the game, or what the player chose.
+    pub language: String,
     pub paths: bool,
     scene: scene::SceneView,
     painting: painting::PaintState,
@@ -103,6 +112,8 @@ pub struct ViewState {
     /// Where the menu with parts of an interface opens.
     parts_at: Rect,
     pub shown_file: shown::ShownFile,
+    pub tables: tables::TablesState,
+    pub languages: languages::LanguagesState,
     bottom_tab: bottom::BottomTab,
     /// How many lines of output were there, to notice new ones.
     output_lines: usize,
@@ -110,6 +121,7 @@ pub struct ViewState {
     /// The same for the log of the run.
     log_lines: usize,
     log_filter: String,
+    log_found: bottom::Found,
     /// The text of the problem that is shown in full.
     full_problem: Option<String>,
     pub dialogs: Dialogs,
@@ -137,6 +149,7 @@ impl Default for ViewState {
             grid: true,
             colliders: false,
             window: Window::default(),
+            language: String::new(),
             paths: true,
             scene: scene::SceneView::default(),
             painting: painting::PaintState::default(),
@@ -152,11 +165,14 @@ impl Default for ViewState {
             picker: picker::Picker::default(),
             parts_at: Rect::default(),
             shown_file: shown::ShownFile::default(),
+            tables: tables::TablesState::default(),
+            languages: languages::LanguagesState::default(),
             bottom_tab: bottom::BottomTab::Problems,
             output_lines: 0,
             output_filter: String::new(),
             log_lines: 0,
             log_filter: String::new(),
+            log_found: bottom::Found::default(),
             full_problem: None,
             dialogs: Dialogs::default(),
             find: find::FindState::default(),
@@ -178,12 +194,12 @@ impl ViewState {
     }
 
     /// Where new objects appear.
-    pub fn middle_of_scene(&self, snap: bool) -> [f32; 2] {
+    pub fn middle_of_scene(&self, snap: bool) -> At {
         self.scene.middle(snap)
     }
 
     /// Where the menu of the scene was opened, as long as it is used.
-    pub fn place_for_new(&self) -> Option<[f32; 2]> {
+    pub fn place_for_new(&self) -> Option<At> {
         self.scene.menu_place()
     }
 
@@ -329,6 +345,8 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, around: &mut Around, mut
         let border = window.cut_right(gap);
         ui.splitter(Id::new("right"), border, true, -1.0, size, [220.0, half]);
         show_plugin(workspace, ui, around, name, right);
+    } else if workspace.screen == Screen::Data && workspace.run.moment().is_none() {
+        // A table needs all the space there is.
     } else if !workspace.screen.has_inspector() {
         let size = &mut workspace.view.beside_code;
         let right = window.cut_right(*size);
@@ -362,6 +380,7 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, around: &mut Around, mut
         Screen::Scene => scene::show(workspace, ui, window),
         Screen::Code => code::show(workspace, ui, window),
         Screen::Input => input::show(workspace, ui, window),
+        Screen::Data => tables::show(workspace, ui, window),
         Screen::Play => game::show(workspace, ui, window),
     }
     bottom::show(workspace, ui, below);
@@ -473,6 +492,9 @@ fn component_icon(name: &str) -> Icon {
         "body" => Icon::Body,
         "collider" => Icon::Collider,
         "hinge" => Icon::Hinge,
+        "rail" => Icon::Rail,
+        "rope" => Icon::Rope,
+        "acoustics" => Icon::Acoustics,
         "camera" => Icon::Camera,
         "sound" => Icon::Volume,
         "lifetime" => Icon::Clock,
@@ -482,6 +504,7 @@ fn component_icon(name: &str) -> Icon {
         "backdrop" => Icon::Backdrop,
         "trail" => Icon::Slow,
         "line" => Icon::Line,
+        "far" => Icon::Pause,
         "transition" => Icon::Transition,
         "overlay" => Icon::Computer,
         "pin" => Icon::Pin,

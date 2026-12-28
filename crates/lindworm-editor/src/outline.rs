@@ -5,7 +5,7 @@ use lindworm_world::Points;
 
 use crate::stage::points_text;
 
-pub type At = [f32; 2];
+pub type At = [f64; 2];
 
 /// A traced picture has no more corners than this, unless somebody asks for it. Few
 /// corners are quick to touch, and easy to move by hand.
@@ -19,12 +19,12 @@ pub fn is_form(points: &[At]) -> bool {
 /// Goes around the same thing with as few of the points as possible. The new lines are
 /// at most `closeness` away from what they leave out. If that leaves more points than
 /// wanted, those go that matter least.
-pub fn few(points: &[At], closeness: f32, most: usize) -> Option<Vec<At>> {
+pub fn few(points: &[At], closeness: f64, most: usize) -> Option<Vec<At>> {
     // What has no dents never crosses itself, however few points are left.
     few_of(points, closeness, most).or_else(|| few_of(&hull(points), closeness, most))
 }
 
-fn few_of(points: &[At], closeness: f32, most: usize) -> Option<Vec<At>> {
+fn few_of(points: &[At], closeness: f64, most: usize) -> Option<Vec<At>> {
     let mut found = simplified(points, closeness);
     // All of it can be smaller than that.
     if found.len() < 3 {
@@ -79,7 +79,7 @@ pub fn straightened(points: &[At], pixel: At) -> Vec<At> {
 
 /// Leaves out the points of a closed line that matter least, by the method of Douglas and
 /// Peucker.
-fn simplified(points: &[At], closeness: f32) -> Vec<At> {
+fn simplified(points: &[At], closeness: f64) -> Vec<At> {
     let furthest = |from: At| {
         let away = |place: &usize| length(way(from, points[*place]));
         (0..points.len()).max_by(|a, b| away(a).total_cmp(&away(b)))
@@ -99,7 +99,7 @@ fn simplified(points: &[At], closeness: f32) -> Vec<At> {
 }
 
 /// The same for a line with two ends, which stay.
-pub fn open_simplified(line: &[At], closeness: f32) -> Vec<At> {
+pub fn open_simplified(line: &[At], closeness: f64) -> Vec<At> {
     let (Some(first), Some(last)) = (line.first(), line.last()) else { return Vec::new() };
     let away = |at: &At| distance_to_line(*at, *first, *last);
     let inner = 1..line.len().saturating_sub(1);
@@ -156,7 +156,7 @@ fn where_they_cross([a, b]: [At; 2], [c, d]: [At; 2]) -> Option<At> {
     }
     let part = cross(way(a, c), other) / turn;
     let other_part = cross(way(a, c), along) / turn;
-    let is_on = |part: f32| (0.0..=1.0).contains(&part);
+    let is_on = |part: f64| (0.0..=1.0).contains(&part);
     (is_on(part) && is_on(other_part)).then(|| [a[0] + along[0] * part, a[1] + along[1] * part])
 }
 
@@ -214,7 +214,7 @@ pub fn trace(seen: &Seen) -> Option<Vec<At>> {
             ahead = new;
         }
     }
-    Some(corners.into_iter().map(|at| at.map(|part| part as f32)).collect())
+    Some(corners.into_iter().map(|at| at.map(|part| part as f64)).collect())
 }
 
 /// Only the pixels that hang together with most others.
@@ -274,9 +274,9 @@ fn fill_diagonals(thing: &mut Seen) {
 }
 
 /// What the points go around. Negative if they go clockwise.
-fn area(points: &[At]) -> f32 {
+fn area(points: &[At]) -> f64 {
     let next = points.iter().cycle().skip(1);
-    points.iter().zip(next).map(|(a, b)| cross(*a, *b)).sum::<f32>() / 2.0
+    points.iter().zip(next).map(|(a, b)| cross(*a, *b)).sum::<f64>() / 2.0
 }
 
 /// The point on which a sheet of this form would be in balance.
@@ -309,15 +309,15 @@ fn way(from: At, to: At) -> At {
     [to[0] - from[0], to[1] - from[1]]
 }
 
-fn cross(a: At, b: At) -> f32 {
+fn cross(a: At, b: At) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
 
-fn length([x, y]: At) -> f32 {
+fn length([x, y]: At) -> f64 {
     x.hypot(y)
 }
 
-fn distance_to_line(at: At, from: At, to: At) -> f32 {
+fn distance_to_line(at: At, from: At, to: At) -> f64 {
     let (line, off) = (way(from, to), way(from, at));
     let long = line[0] * line[0] + line[1] * line[1];
     let along = off[0] * line[0] + off[1] * line[1];
@@ -336,8 +336,8 @@ mod tests {
     }
 
     /// Points on a circle around a place.
-    fn circle(count: usize, radius: f32) -> Vec<At> {
-        let angle = |place| place as f32 / count as f32 * std::f32::consts::TAU;
+    fn circle(count: usize, radius: f64) -> Vec<At> {
+        let angle = |place| place as f64 / count as f64 * std::f64::consts::TAU;
         (0..count).map(|place| [angle(place).cos() * radius, angle(place).sin() * radius]).collect()
     }
 
@@ -345,7 +345,7 @@ mod tests {
     fn the_outline_of_a_picture_goes_along_its_pixels() {
         let corner = seen(&["....", ".##.", ".#..", "...."]);
         let expected = [[1, 1], [3, 1], [3, 2], [2, 2], [2, 3], [1, 3]];
-        assert_eq!(trace(&corner).unwrap(), expected.map(|at| at.map(|part: i32| part as f32)));
+        assert_eq!(trace(&corner).unwrap(), expected.map(|at| at.map(|part: i32| part as f64)));
         assert_eq!(trace(&seen(&["..", ".."])), None);
         assert_eq!(trace(&seen(&["##", "##"])).unwrap().len(), 4, "up to the edge");
     }
@@ -371,7 +371,7 @@ mod tests {
             for step in 0..9 {
                 square.push([0, 1].map(|axis: usize| {
                     let [from, to]: [i32; 2] = [from[axis], to[axis]];
-                    (from + (to - from) * step / 9) as f32
+                    (from + (to - from) * step / 9) as f64
                 }));
             }
         }

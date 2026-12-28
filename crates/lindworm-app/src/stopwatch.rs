@@ -56,12 +56,13 @@ impl Stopwatch {
         })
     }
 
-    /// Call it before anything is drawn. The card also waits for the screen here, so that this
-    /// is not measured.
-    pub fn start(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture) {
+    /// What notes the start. Hand it to the card together with the first work of the picture,
+    /// or the card also counts the time until that work is ready. The card waits for the
+    /// screen before it, so that this is not measured either.
+    pub fn start(&self, device: &wgpu::Device, target: &wgpu::Texture) -> wgpu::CommandBuffer {
         let mut encoder = device.create_command_encoder(&Default::default());
         self.note(&mut encoder, target, wgpu::LoadOp::Clear(wgpu::Color::BLACK), 0);
-        queue.submit([encoder.finish()]);
+        encoder.finish()
     }
 
     /// Call it after everything was drawn.

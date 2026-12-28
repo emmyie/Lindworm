@@ -1,0 +1,20 @@
+[package]
+name = "bench"
+description = "Measures what the pictures and the ticks of large games cost."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Not a part of the engine: the packed editor comes without it.
+[workspace]
+
+[dependencies]
+lindworm-link = { path = "../../crates/lindworm-link" }
+lindworm-player = { path = "../../crates/lindworm-player" }
+lindworm-draw = { path = "../../crates/lindworm-draw" }
+lindworm-world = { path = "../../crates/lindworm-world" }
+png = "0.18"
+
+[profile.release]
+debug = "line-tables-only"

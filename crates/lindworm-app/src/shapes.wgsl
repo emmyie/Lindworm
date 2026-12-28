@@ -27,8 +27,18 @@ const SMOOTH_SIGN = 7u;
 const SIGN_LINE = 8u;
 const PIXEL_SIGN = 9u;
 const RIBBON = 10u;
+// A small picture of a part of a map, which can be slanted.
+const CHART = 11u;
 // Added to one of the numbers above if the edges are not blended.
 const HARD = 256u;
+// And this one if a picture that is drawn small stays made of sharp pixels.
+const SHARP_SMALL = 512u;
+// The page of a picture is above what the source says otherwise. The same as in `shape.rs`.
+const PAGE_SHIFT = 16u;
+// And from this one on it has a texture of its own. The same as in `textures.rs`.
+const OWN_TEXTURE = 256u;
+// How many smaller copies the pictures have. The same number as in `renderer.rs`.
+const SMALLER_PICTURES = 6u;
 
 // How far the picture of a smooth sign reaches out from its edge, in its own pixels.
 const SIGN_REACH = 12.0;
@@ -47,15 +57,21 @@ struct Corner {
     @location(8) @interpolate(flat) source: u32,
     @location(9) @interpolate(flat) is_hard: u32,
     @location(10) @interpolate(flat) glow: f32,
+    @location(11) @interpolate(flat) is_sharp_small: u32,
+    // Which of the layers a picture is in.
+    @location(12) @interpolate(flat) layer: u32,
 }
 
 @group(0) @binding(0) var<uniform> target_size: vec4f;
 @group(0) @binding(1) var letters: texture_2d<f32>;
-@group(0) @binding(2) var pictures: texture_2d<f32>;
+// The atlases of pictures, one layer for each, or a single picture that is too large for them.
+@group(0) @binding(2) var pictures: texture_2d_array<f32>;
 // The corners of all forms, one after the other, row by row.
 @group(0) @binding(3) var form_corners: texture_2d<f32>;
 // The letters of games.
 @group(0) @binding(4) var signs: texture_2d<f32>;
+// Small pictures of parts of maps.
+@group(0) @binding(5) var charts: texture_2d<f32>;
 
 fn is_smooth_sign(source: u32) -> bool {
     return source == SMOOTH_SIGN || source == SIGN_LINE;
@@ -63,6 +79,86 @@ fn is_smooth_sign(source: u32) -> bool {
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
+    return cornered(index, shape);
+}
+
+// Where the tiles of a map are, which are placed here and not as shapes. The same as in
+// `tiles.rs`. Lengths are in the units of the world until they are made into pixels.
+struct Placing {
+    // From the camera to where the steps are counted from, and the length of a step.
+    offset_step: vec4f,
+    // Cosine and sine of the angle of the rows, and the middle of the view in pixels.
+    turn_middle: vec4f,
+    // Pixels for a unit of the world.
+    scale: vec4f,
+    // The steps to the first cell, from one column to the next, and from one row to the next.
+    first_across_down: vec4i,
+    // Columns, the steps by which every second row is further on, and the place of the first
+    // texel of `places`.
+    columns_shift_from: vec4i,
+}
+
+@group(1) @binding(0) var<uniform> placing: Placing;
+// Which tile is in each place, row by row: 0 for none.
+@group(1) @binding(1) var places: texture_2d<u32>;
+// What the tiles look like, each as a shape at the middle of its cell, in six texels.
+@group(1) @binding(2) var looks: texture_2d<u32>;
+
+// How many places and looks are next to each other. The same as in `tiles.rs`.
+const PLACES_IN_ROW = 2048u;
+const LOOKS_IN_ROW = 256u;
+
+fn color_of(packed: u32) -> vec4f {
+    let bytes = vec4u(packed, packed >> 8u, packed >> 16u, packed >> 24u) & vec4u(255u);
+    return vec4f(bytes) / 255.0;
+}
+
+fn look_of(number: u32) -> Shape {
+    let at = vec2i(vec2u((number % LOOKS_IN_ROW) * 6u, number / LOOKS_IN_ROW));
+    var shape: Shape;
+    shape.center_half = bitcast<vec4f>(textureLoad(looks, at, 0));
+    shape.turn_border_blur = bitcast<vec4f>(textureLoad(looks, at + vec2i(1, 0), 0));
+    shape.corners = bitcast<vec4f>(textureLoad(looks, at + vec2i(2, 0), 0));
+    shape.clip = bitcast<vec4f>(textureLoad(looks, at + vec2i(3, 0), 0));
+    shape.spot = bitcast<vec4f>(textureLoad(looks, at + vec2i(4, 0), 0));
+    let rest = textureLoad(looks, at + vec2i(5, 0), 0);
+    shape.fill = color_of(rest.x);
+    shape.border_color = color_of(rest.y);
+    shape.source = rest.z;
+    shape.glow = bitcast<f32>(rest.w);
+    return shape;
+}
+
+// Six vertices for each place.
+@vertex
+fn tile_vertex(@builtin(vertex_index) index: u32) -> Corner {
+    let place = index / 6u;
+    let first = u32(placing.columns_shift_from.z);
+    let local = place - first;
+    let number = textureLoad(places, vec2u(local % PLACES_IN_ROW, local / PLACES_IN_ROW), 0).r;
+    if number == 0u {
+        // All its corners are at the same spot, so nothing is drawn.
+        var nothing: Corner;
+        return nothing;
+    }
+    let columns = u32(placing.columns_shift_from.x);
+    let row = i32(place / columns);
+    let column = i32(place % columns);
+    let steps = vec2i(
+        placing.first_across_down.x + column * placing.first_across_down.z
+            + (row & 1) * placing.columns_shift_from.y,
+        placing.first_across_down.y - row * placing.first_across_down.w,
+    );
+    let at = vec2f(steps) * placing.offset_step.zw;
+    let turn = placing.turn_middle.xy;
+    let turned = vec2f(at.x * turn.x - at.y * turn.y, at.x * turn.y + at.y * turn.x);
+    let pixel = placing.turn_middle.zw + (placing.offset_step.xy + turned) * placing.scale.xy;
+    var shape = look_of(number - 1u);
+    shape.center_half = vec4f(shape.center_half.xy + pixel, shape.center_half.zw);
+    return cornered(index % 6u, shape);
+}
+
+fn cornered(index: u32, shape: Shape) -> Corner {
     // Two triangles that cover the shape.
     let right = index == 1u || index == 2u || index == 4u;
     let bottom = index == 2u || index == 4u || index == 5u;
@@ -76,9 +172,16 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     let is_letter = source == LETTER || is_smooth_sign(source);
     let hard_margin = select(0.0, 0.005, is_tile);
     let margin = select(1.0 + blur, hard_margin, is_tile || is_letter);
-    let local = side * (abs(shape.center_half.zw) + margin);
+    var local = side * (abs(shape.center_half.zw) + margin);
     let turn = shape.turn_border_blur.xy;
-    let offset = vec2f(local.x * turn.x - local.y * turn.y, local.x * turn.y + local.y * turn.x);
+    var offset = vec2f(local.x * turn.x - local.y * turn.y, local.x * turn.y + local.y * turn.x);
+    if source == CHART {
+        // Its corners are the two directions from its center. A little more than that, or
+        // rounding could leave gaps between two.
+        local = side * shape.center_half.zw;
+        offset = shape.corners.xy * side.x + shape.corners.zw * side.y;
+        offset += normalize(offset) * 0.01;
+    }
     let point = (shape.center_half.xy + offset) / target_size.xy;
 
     var corner: Corner;
@@ -92,7 +195,10 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     corner.fill = shape.fill;
     corner.border_color = shape.border_color;
     corner.source = source;
-    corner.is_hard = shape.source / HARD;
+    corner.is_hard = (shape.source / HARD) % 2u;
+    corner.is_sharp_small = (shape.source / SHARP_SMALL) % 2u;
+    let page = shape.source >> PAGE_SHIFT;
+    corner.layer = select(page, 0u, page >= OWN_TEXTURE);
     corner.glow = shape.glow;
     return corner;
 }
@@ -194,18 +300,58 @@ fn picture_pixel(corner: Corner, place: vec2f) -> vec4f {
     if corner.source == PIXEL_SIGN {
         return vec4f(textureLoad(signs, at, 0).r);
     }
-    return textureLoad(pictures, at, 0);
+    if corner.source == CHART {
+        return textureLoad(charts, at, 0);
+    }
+    return textureLoad(pictures, at, corner.layer, 0);
+}
+
+// The first and the last pixel of a smaller copy whose whole square of the picture is in the
+// frame. Every other one would show a bit of what is next to it. The copy number 0 is the
+// picture itself.
+fn first_in(spot: vec4f, copy: u32) -> vec2f {
+    return ceil(spot.xy / f32(1u << copy));
+}
+
+fn last_in(spot: vec4f, copy: u32) -> vec2f {
+    return floor((spot.xy + spot.zw) / f32(1u << copy)) - 1.0;
+}
+
+// The smaller copy to read: one in which a pixel of the screen covers about two of its pixels.
+fn copy_for(corner: Corner, width: vec2f) -> u32 {
+    if corner.source == PIXEL_SIGN || corner.source == CHART {
+        return 0u;
+    }
+    let halvings = ceil(log2(max(min(width.x, width.y) / 2.0, 1.0)));
+    var copy = u32(min(halvings, f32(SMALLER_PICTURES)));
+    // A small frame has no whole pixel in the smallest ones.
+    while copy > 0u && any(last_in(corner.spot, copy) < first_in(corner.spot, copy)) {
+        copy -= 1u;
+    }
+    return copy;
 }
 
 // The mean of all the pixels of a picture that are within one pixel of the screen.
 // Without it, large pictures would flicker when they are drawn small.
 fn shrunk_color(corner: Corner, place: vec2f, width: vec2f) -> vec4f {
-    let count = clamp(ceil(width * 2.0), vec2f(1.0), vec2f(8.0));
+    let copy = copy_for(corner, width);
+    let size = f32(1u << copy);
+    let count = clamp(ceil(width / size * 2.0), vec2f(1.0), vec2f(8.0));
+    let first = first_in(corner.spot, copy);
+    let last = last_in(corner.spot, copy);
     var sum = vec4f(0.0);
     for (var y = 0.5; y < count.y; y += 1.0) {
         for (var x = 0.5; x < count.x; x += 1.0) {
             let shift = (vec2f(x, y) / count - 0.5) * width;
-            sum += picture_pixel(corner, floor(place + 0.5 + shift));
+            let found = floor((corner.spot.xy + place + 0.5 + shift) / size);
+            let at = vec2i(clamp(found, first, last));
+            if corner.source == PIXEL_SIGN {
+                sum += vec4f(textureLoad(signs, at, 0).r);
+            } else if corner.source == CHART {
+                sum += textureLoad(charts, at, 0);
+            } else {
+                sum += textureLoad(pictures, at, corner.layer, i32(copy));
+            }
         }
     }
     return sum / (count.x * count.y);
@@ -219,6 +365,9 @@ fn picture_color(corner: Corner) -> vec4f {
     // How many of its pixels are within one of the screen.
     let width = max(spot.zw / (abs(corner.half) * 2.0), vec2f(0.0001));
     if width.x > 1.0 || width.y > 1.0 {
+        if corner.is_sharp_small != 0u {
+            return picture_pixel(corner, floor(place + 0.5));
+        }
         return shrunk_color(corner, place, width);
     }
     let first = floor(place);
@@ -310,7 +459,8 @@ fn look(corner: Corner) -> vec4f {
     } else if corner.source != BOX && corner.source != FORM {
         let found = picture_color(corner);
         let past = abs(corner.local) - abs(corner.half);
-        let is_tile = corner.source == PIXEL_TILE || corner.source == SMOOTH_TILE;
+        let is_tile = corner.source == PIXEL_TILE || corner.source == SMOOTH_TILE
+            || corner.source == CHART;
         let edge = select(filled(corner, -max(past.x, past.y)), 1.0, is_tile);
         color = vec4f(color.rgb * found.rgb / max(found.a, 0.0001), color.a * found.a * edge);
     } else {

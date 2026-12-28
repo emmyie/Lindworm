@@ -150,6 +150,19 @@ object 0000002a Hero
     wings 2
 ";
 
+/// A pathfinder that is sent to another object, with nothing in the way.
+const PATHS: &str = "lindworm-scene 1
+
+object 00000001 Goal
+  place
+    position 4 2
+
+object 00000002 Chaser
+  place
+  pathfinder
+    to 00000001
+";
+
 /// One tick in which the only player holds these keys.
 fn holding(keys: &[Button]) -> Inputs {
     Pads::from(Pad::new(keys.iter().copied(), [0, 0])).to_bits()
@@ -175,6 +188,7 @@ fn main() {
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
+    game.tells_the_way_of_a_pathfinder();
     game.lets_bots_play();
     game.tells_that_a_run_does_not_repeat();
     game.does_not_shorten_what_does_not_repeat();
@@ -183,6 +197,7 @@ fn main() {
     Game::start().tells_everything_before_its_end();
     Game::start().says_why_it_ends_outside_of_a_tick();
     Game::start().answers_while_graphs_are_made();
+    Game::start().traces_a_long_run_in_two_parts();
     Game::start().does_not_pretend_to_work_while_it_hangs();
     a_message_that_cannot_be_read_ends_it();
     println!("the link works");
@@ -196,7 +211,9 @@ fn a_message_that_cannot_be_read_ends_it() {
     let mut game = game.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().expect("it starts");
     let mut input = game.stdin.take().expect("a pipe");
     // The mark of a message, its length, and a content that means nothing.
-    input.write_all(&[0xFF, b'L', b'W', 0xFE, 1, 0, 0, 0, 0xFF]).expect("the game reads");
+    input
+        .write_all(&[0xFF, b'L', b'W', 0xFE, 1, 0, 0, 0, 0, 0, 0, 0, 0xFF])
+        .expect("the game reads");
     // The input stays open, so only the message can end the game.
     let start = Instant::now();
     while game.try_wait().expect("the game can be asked").is_none() {
@@ -313,7 +330,8 @@ impl Game {
         assert!(both.append(rest) && both == traces);
         assert!(!both.append(traces.clone()), "these ticks are known");
         assert_eq!((traces.first, traces.path.len()), (0, 31));
-        assert_eq!(traces.path[5], Some(fifth.views[0].items[0].center));
+        let view = &fifth.views[0];
+        assert_eq!(traces.path[5], Some(view.in_world(view.items[0].center)));
         assert_eq!(traces.fields[0].values[0], Some(1.0));
         let axes: Vec<&str> = traces.fields.iter().map(|trace| trace.axis.as_str()).collect();
         assert_eq!(axes, ["x", "y"], "a vector has two graphs");
@@ -559,6 +577,28 @@ impl Game {
     }
 
     /// In every tick with E, another spark takes the place of the last one.
+    fn tells_the_way_of_a_pathfinder(&mut self) {
+        let scene = PATHS.to_owned();
+        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![], show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let objects = self.moment().objects;
+        let chaser = objects.iter().find(|object| object.name == "Chaser").expect("in the scene");
+        self.process.send(ToGame::Watch { object: Some(chaser.id) });
+        self.process.send(ToGame::Step { input: holding(&[]) });
+        let way = self.moment().watched.expect("the chaser is watched").way;
+        let [from, to] = way.as_slice() else { panic!("a straight way: {way:?}") };
+        assert!(from[0] < 0.1 && from[1] < 0.1, "it starts where the chaser is: {from:?}");
+        assert!((to[0] - 4.0).abs() < 0.01 && (to[1] - 2.0).abs() < 0.01, "{to:?}");
+        for _ in 0..120 {
+            self.process.send(ToGame::Step { input: holding(&[]) });
+            self.moment();
+        }
+        self.process.send(ToGame::Step { input: holding(&[]) });
+        let arrived = self.moment().watched.expect("still watched");
+        assert!(arrived.way.is_empty(), "nothing is left of the way: {:?}", arrived.way);
+    }
+
     fn follows_a_name(&mut self) {
         let new = [Button::E];
         let inputs = [&[], &new[..], &[], &new, &[]].map(holding).to_vec();
@@ -756,6 +796,25 @@ impl Game {
             FromGame::Traces(traces) | FromGame::MoreTraces(traces) => traces,
             other => panic!("expected traces, got {other:?}"),
         }
+    }
+
+    /// The newest ticks show first. A run can be of any length.
+    fn traces_a_long_run_in_two_parts(mut self) {
+        let inputs = vec![holding(&[]); 25_000];
+        let run = ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: u32::MAX };
+        self.process.send(run);
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let hero = self.moment().objects[0].id;
+        let fields = vec![("place".to_owned(), "position".to_owned())];
+        self.process.send(ToGame::Trace { object: hero, fields, after: None });
+        let mut traces = self.traces();
+        let expected = (5_000, 20_001, true);
+        assert_eq!((traces.first, traces.path.len(), traces.goes_on), expected);
+        let FromGame::EarlierTraces(earlier) = self.next() else { panic!("no older ticks") };
+        assert!(traces.prepend(earlier));
+        assert_eq!((traces.first, traces.path.len(), traces.goes_on), (0, 25_001, false));
+        assert_eq!(traces.path[0], traces.path[25_000], "nothing was pressed");
     }
 
     /// Graphs are made between the messages, and are as if nothing else had come.

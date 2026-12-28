@@ -13,17 +13,24 @@ mod clock;
 mod describe;
 mod framing;
 mod hashes;
+mod land;
+mod listed;
+mod maps;
 mod message;
 mod process;
 mod serve;
 
-pub use describe::{describe, number, picture, point, radians, settings, soundscape, swarm, wish};
+pub use describe::{
+    describe, describe_tables, exact_point, number, picture, picture_from, point, radians,
+    settings, soundscape, swarm, wish,
+};
 pub use hashes::{Hashes, TableHashes};
+pub use land::{RegionFiles, file_of, pack, region_files};
 pub use message::{
-    BendInfo, BrokenCheck, ComponentInfo, CrashInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind,
-    FieldTrace, FrameInfo, FromGame, Going, Heard, Inputs, IssueInfo, KeyInfo, Mark, MarkForm,
-    Moment, Named, ObjectInfo, PointerInfo, Rows, RuleTimes, Scenery, SettingsInfo, Soundscape,
-    SwapInfo, Swarm, TileChunk, TileChunks, ToGame, Traces, Value, ValueName, Watched, Whose,
+    BendInfo, BrokenCheck, ComponentInfo, CrashInfo, Dot, Drawn, DrawnLook, Effects, FieldInfo,
+    FieldKind, FieldTrace, FrameInfo, FromGame, Going, Heard, Inputs, IssueInfo, KeyInfo, MapInfo,
+    Mark, MarkForm, Moment, Named, ObjectInfo, PointerInfo, Rows, RuleTimes, Scenery, SettingsInfo,
+    Soundscape, SwapInfo, Swarm, TileChunk, ToGame, Traces, Value, ValueName, Watched, Whose,
     WishInfo, Words, Work,
 };
 pub use process::{GameProcess, Received, hide_console};

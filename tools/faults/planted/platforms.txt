@@ -46,8 +46,9 @@ Multiplication through f32
 test: -p lindworm-sim --lib fx::tests::multiplication_rounds_to_nearest_with_ties_up
 @ crates/lindworm-sim/src/fx.rs
 <<<
-        (i64::from(self.0) * i64::from(other.0) + (1 << 15)) >> 16
+        small.map_or_else(|| self.wide_product(other), |product| product >> 16)
 ---
+        let _ = small;
         ((self.0 as f32 * other.0 as f32) / 65536.0 + 0.5) as i64
 >>>
 
@@ -74,11 +75,11 @@ The rules count in a global that no snapshot has
 script: tools/check-rules.sh
 @ crates/lindworm-world/src/project.rs
 <<<
-/// Gets ready for the questions that the system will most likely ask.
+/// Gets ready for the questions that the system will most likely ask. Returns whether it hid
 ---
 static SYSTEMS_DONE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// Gets ready for the questions that the system will most likely ask.
+/// Gets ready for the questions that the system will most likely ask. Returns whether it hid
 >>>
 
 === the-rules-ask-for-the-platform

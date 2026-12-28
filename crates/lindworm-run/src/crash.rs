@@ -38,7 +38,7 @@ pub fn step_or_crash<G: Game>(sim: &mut Sim<G>, inputs: &[G::Input]) -> Result<(
 /// # Errors
 ///
 /// If a rule panics.
-pub(crate) fn step_and_watch<G: Game>(
+pub fn step_and_watch<G: Game>(
     sim: &mut Sim<G>,
     inputs: &[G::Input],
     watch: &mut dyn FnMut(Option<&'static str>),

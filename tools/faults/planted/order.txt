@@ -55,42 +55,46 @@ test: -p lindworm-world --test near the_closest_comes_first
 
 === pairs-sorted-by-part-instead-of-by-object
 Pairs sorted by part instead of by object
-test: -p lindworm-world --test tiles a_floor_of_tiles_carries_as_much_as_one_large_box
-@ crates/lindworm-world/src/physics/mod.rs
+test: -p lindworm-world --test rebuild going_on_without_shortcuts_changes_nothing
+@ crates/lindworm-world/src/physics/pairs.rs
 <<<
-        found.sort_by_key(|pair| (pair.map(|part| parts[part].object), *pair));
+    sorted_by_number(found, parts.count(), number, key).into_iter().collect()
 ---
-        found.sort();
+    let _ = (number, key);
+    let mut sorted = found.to_vec();
+    sorted.sort();
+    sorted.into_iter().collect()
 >>>
 
 === outer-bodies-no-longer-come-before-inner-ones
 Outer bodies no longer come before inner ones
-test: -p lindworm-world --test physics bodies_inside_of_each_other_fall_together
-@ crates/lindworm-world/src/physics/mod.rs
+test: -p lindworm-world --test physics bodies_three_deep_move_as_one
+@ crates/lindworm-world/src/physics/tick.rs
 <<<
-        group.bodies.sort_by_key(|(id, _)| (depth(objects, *id), *id));
+            tick.bodies.sort_by_cached_key(|(id, _)| (depth(objects, *id), *id));
 ---
-        group.bodies.sort_by_key(|(id, _)| *id);
+            let _ = (depth, objects);
+            tick.bodies.sort_by_cached_key(|(id, _)| *id);
 >>>
 
 === touches-of-a-map-lose-their-tie-breaker
 Touches of a map lose their tie-breaker
 test: -p lindworm-world --test tiles runs_with_a_map_repeat_exactly
-@ crates/lindworm-world/src/physics/mod.rs
+@ crates/lindworm-world/src/physics/touches.rs
 <<<
-        (touch.object, touch.other, touch.cell.map(|_| (touch.away.x, touch.away.y)))
+        (self.object, self.other, self.cell.map(|_| (self.away.x, self.away.y)))
 ---
-        (touch.object, touch.other)
+        (self.object, self.other, None)
 >>>
 
 === parts-of-a-pair-not-put-in-index-order
 Parts of a pair not put in index order
-test: -p lindworm-world --test physics a_pile_stands_still
-@ crates/lindworm-world/src/physics/mod.rs
+test: -p lindworm-world --test sleep what_lies_still_falls_asleep_and_still_touches
+@ crates/lindworm-world/src/physics/pairs.rs
 <<<
-                found.push([index.min(other_index), index.max(other_index)]);
+        let pair = [one.min(other), one.max(other)];
 ---
-                found.push([index, other_index]);
+        let pair = [one, other];
 >>>
 
 === removed-objects-reach-the-next-system-of-the-menu
@@ -99,7 +103,7 @@ test: -p lindworm-world --test everyday what_the_menu_removes_never_reaches_the_
 @ crates/lindworm-world/src/project.rs
 <<<
                         $always(world);
-                        $crate::__private::end_system(world, stringify!($always));
+                        $crate::__private::end_system(world, has_hidden);
 ---
                         $always(world);
 >>>
@@ -123,9 +127,9 @@ A sweep misses boxes that only touch
 test: -p lindworm-world --lib physics::sweep::tests::finds_what_comparing_everything_finds
 @ crates/lindworm-world/src/physics/sweep.rs
 <<<
-            if other_low.x > high.x {
+other.low.x <= own.high.x;
 ---
-            if other_low.x >= high.x {
+other.low.x < own.high.x;
 >>>
 
 === animations-go-on-before-lifetimes-end

@@ -3,15 +3,17 @@
 //! The editor has a world of its own with nothing but the building blocks. It is
 //! never run, so scenes can be seen and edited while the code does not build.
 
-use std::collections::{HashMap, HashSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use lindworm_document::{Change, Document};
-use lindworm_link::{Drawn, DrawnLook, Scenery, number, point, radians};
+use lindworm_link::{Drawn, DrawnLook, Scenery, exact_point as point};
 use lindworm_player::{KeyReader, Media, Pictures};
 use lindworm_world::__private::{emit_for_editor, is_in_sight, keep_for_editor, show_at_rest};
 use lindworm_world::{
-    Align, AreaForm, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points,
-    Project, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2, Vertical, edges,
+    Align, Angle, AreaForm, Cell, Cells, EntityId, FieldValue, Form, Fx, Grid, Hinge, Objects,
+    Outline, Part, Picture, Place, Points, Project, Quarters, Rail, Scene, Sheet, Swarm, Tile,
+    TileForm, Tiles, Vec2, Vertical, edges,
 };
 
 use crate::outline::{self, At};
@@ -29,7 +31,7 @@ lindworm_world::project! {
 const ROUND: u32 = 90;
 
 /// The smallest size that dragging can make.
-const SMALLEST: f32 = 0.05;
+const SMALLEST: f64 = 0.05;
 
 /// Who looks through a camera.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -42,36 +44,53 @@ pub enum SeenBy {
 }
 
 pub struct Stage {
+    pub lists: Lists,
     world: World,
     ids: HashMap<u32, EntityId>,
-    /// Where each object is in the list of the scene.
-    places: HashMap<u32, usize>,
     /// Everything that is inside of a copy, also in others in there.
     contents: HashMap<u32, Vec<EntityId>>,
     pub scenery: Scenery,
     /// The objects that something in the scenery belongs to.
     drawn: HashSet<u32>,
     /// The middle of each text, and half its width and height, once they are measured.
-    texts: HashMap<u64, [[f32; 2]; 2]>,
+    texts: HashMap<u64, [At; 2]>,
     /// What the user does not want to see at the moment.
     hidden: HashSet<u32>,
     /// What is on another page of an interface, or scrolled out of sight.
     unseen: HashSet<u32>,
     /// The objects whose pages are shown.
     wanted: Vec<u32>,
+    /// The shape of the window that interfaces are arranged for.
+    window: u16,
     /// The main scene, which is not on this stage, has a camera.
     pub has_outer_camera: bool,
     /// How long the particles have been flying.
     ticks: u32,
 }
 
+/// The objects of some kinds in the scene, each found when first asked for in a stage, because
+/// a walk through all of a large scene in every frame takes long.
+#[derive(Default)]
+pub struct Lists {
+    /// Those that would be invisible without a mark.
+    pub marked: OnceCell<Vec<u32>>,
+    pub cameras: OnceCell<Vec<u32>>,
+    /// Those with sound effects.
+    pub areas: OnceCell<Vec<u32>>,
+    pub joints: OnceCell<Vec<u32>>,
+    /// Those with a reach, an area, a ground line or a place where particles appear, which
+    /// show while they are selected.
+    pub decorated: OnceCell<HashSet<u32>>,
+    pub maps: OnceCell<Vec<u32>>,
+}
+
 /// A box around an object in the world, turned like the object.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Bounds {
-    pub center: [f32; 2],
+    pub center: At,
     /// In radians.
-    pub angle: f32,
-    pub half: [f32; 2],
+    pub angle: f64,
+    pub half: At,
 }
 
 /// The outline of a shape or a collider in the world.
@@ -94,7 +113,7 @@ pub struct Side {
 }
 
 /// A side of a platform holds things if it points up at least this much, as in the physics.
-const UPWARD: f32 = 0.5;
+const UPWARD: f64 = 0.5;
 
 /// What dragging a corner changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,6 +123,8 @@ pub enum Sized {
     Collider,
     Text,
     Camera,
+    /// The area of sound effects, which is a frame as that of a camera.
+    Acoustics,
     /// Its points are moved one by one.
     Line,
     /// Painted, and not resized. It can be moved and turned.
@@ -115,6 +136,54 @@ pub enum Sized {
     Nothing,
 }
 
+/// What a world shows without what the user hides, and the objects of the scene that something
+/// of that belongs to.
+fn shown(world: &World, origin: [i32; 2], hidden: &HashSet<u32>) -> (Scenery, HashSet<u32>) {
+    let mut scenery = lindworm_link::picture_from(&world.picture(), origin);
+    let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
+    if !hidden.is_empty() {
+        scenery.items.retain(|item| owner(item).is_none_or(|id| !hidden.contains(&id)));
+    }
+    let drawn = scenery.items.iter().filter_map(owner).collect();
+    (scenery, drawn)
+}
+
+/// A field of an object that changed.
+pub struct Followed {
+    pub object: u32,
+    pub component: String,
+    pub field: String,
+}
+
+impl Followed {
+    #[cfg(test)]
+    pub fn position(object: u32) -> Followed {
+        Followed { object, component: "place".to_owned(), field: "position".to_owned() }
+    }
+}
+
+/// Whether a change of this field can be followed, which is so for those that dragging in the
+/// scene changes, and that load nothing else.
+pub fn can_follow(component: &str, field: &str) -> bool {
+    matches!(
+        (component, field),
+        ("place", "position" | "angle")
+            | ("shape" | "sprite" | "collider", "size")
+            | ("shape" | "collider", "points")
+            | ("line", "points")
+            | ("text", "size" | "width")
+    )
+}
+
+/// Where the scenery is seen from if the middle of the view is here. It stays the same for most
+/// moves of the view.
+fn origin_at(middle: At) -> [i32; 2] {
+    middle.map(|at| (at / CLOSE).round() as i32 * CLOSE as i32)
+}
+
+/// So far away, a number with 32 bits still has steps of less than a thousandth.
+const CLOSE: f64 = 2048.0;
+
 impl Stage {
     pub fn new(scene: &Scene) -> Stage {
         Stage::seen(scene, Sight::default())
@@ -122,14 +191,15 @@ impl Stage {
 
     /// The scene as the user looks at it.
     pub fn seen(scene: &Scene, sight: Sight) -> Stage {
-        let Sight { hidden, window, wanted } = sight;
+        let Sight { hidden, window, wanted, middle } = sight;
         // What the game's own components hold does not matter here.
         let (mut world, _) = World::load(0, scene);
         let own = world.objects.iter().filter(|(_, object)| object.part_of.is_none());
         let ids: HashMap<u32, EntityId> =
             own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
         let entities: Vec<EntityId> = wanted.iter().filter_map(|id| ids.get(id).copied()).collect();
-        show_at_rest(&mut world, window.shape(), &entities);
+        let window = window.shape();
+        show_at_rest(&mut world, window, &entities);
         // They are edited where they belong, wherever the camera is.
         world
             .backdrop
@@ -137,25 +207,17 @@ impl Stage {
             .for_each(|(_, backdrop)| backdrop.scroll = Vec2::new(Fx::ONE, Fx::ONE));
         let is_unseen = |(_, entity): &(&u32, &EntityId)| !is_in_sight(&world, **entity);
         let unseen = ids.iter().filter(is_unseen).map(|(id, _)| *id).collect();
-        let places = scene.objects.iter().zip(0..).map(|(object, place)| (object.id, place));
         let mut contents: HashMap<u32, Vec<EntityId>> = HashMap::new();
         for (id, _) in world.objects.iter().filter(|(_, object)| object.part_of.is_some()) {
             if let Some(copy) = placed(&world.objects, id) {
                 contents.entry(copy).or_default().push(id);
             }
         }
-        let mut scenery = lindworm_link::picture(&world.picture());
-        if !hidden.is_empty() {
-            let id = |entity| placed(&world.objects, EntityId::from_bits(entity));
-            scenery.items.retain(|item| id(item.object).is_none_or(|id| !hidden.contains(&id)));
-        }
-        let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
-        let drawn = scenery.items.iter().filter_map(owner).collect();
-        let places = places.collect();
+        let (scenery, drawn) = shown(&world, origin_at(middle), &hidden);
         Stage {
+            lists: Lists::default(),
             world,
             ids,
-            places,
             contents,
             scenery,
             drawn,
@@ -163,9 +225,109 @@ impl Stage {
             hidden,
             unseen,
             wanted,
+            window,
             has_outer_camera: false,
             ticks: 0,
         }
+    }
+
+    /// Puts new tiles on a map. All else stays, so that nothing has to be read or loaded again,
+    /// which takes long for a large map. Returns whether the object has a map.
+    pub fn repaint(&mut self, id: u32, cells: &Cells) -> bool {
+        let Some(entity) = self.entity(id) else { return false };
+        let Some(tiles) = self.world.tiles.get_mut(entity) else { return false };
+        tiles.cells = cells.clone();
+        (self.scenery, self.drawn) = shown(&self.world, self.scenery.origin, &self.hidden);
+        // An empty map has a mark, and one with tiles has none.
+        self.lists = Lists::default();
+        true
+    }
+
+    /// Gives the stage what these fields of objects say now, without reading the scene
+    /// again, which takes long for a large one. Only for fields that [`can_follow`] allows.
+    /// Returns false if one of them cannot be followed, and all has to be read.
+    pub fn follow(&mut self, document: &Document, changed: &[Followed]) -> bool {
+        for Followed { object: id, component, field } in changed {
+            let (Some(entity), Some(object)) = (self.entity(*id), document.object(*id)) else {
+                return false;
+            };
+            let is_position = component == "place" && field == "position";
+            // A stack or a pin decides where it is from more than its position.
+            if is_position && self.placed_by(*id).is_some() {
+                return false;
+            }
+            let text = object.part(component).and_then(|part| part.field(field));
+            let Some(text) = text.or(is_position.then_some("0 0")) else { return false };
+            if !lindworm_world::rewrite(&mut self.world, entity, component, field, text) {
+                return false;
+            }
+        }
+        // What an interface arranges goes back to where that wants it.
+        let wanted: Vec<EntityId> = self.wanted.iter().filter_map(|id| self.entity(*id)).collect();
+        show_at_rest(&mut self.world, self.window, &wanted);
+        if !self.redraw(changed) {
+            (self.scenery, self.drawn) = shown(&self.world, self.scenery.origin, &self.hidden);
+            self.lists = Lists::default();
+        } else if changed.iter().any(|one| one.field != "position") {
+            // A new size can make something invisible, which then gets a mark.
+            self.lists.marked = OnceCell::new();
+        }
+        true
+    }
+
+    /// Makes the items of what changed anew and keeps all others, so that a move takes about
+    /// as long in a large scene as in a small one. `false` if that could give another picture
+    /// than making all of them.
+    fn redraw(&mut self, changed: &[Followed]) -> bool {
+        let world = &self.world;
+        let changed = changed.iter().filter_map(|one| self.entity(one.object));
+        let changed: BTreeSet<EntityId> = changed.collect();
+        // What is inside of a changed object moves with it.
+        let is_inside = |id| world.objects.parents(id).any(|outer| changed.contains(&outer));
+        let inside = world.objects.iter().map(|(id, _)| id).filter(|id| is_inside(*id));
+        let mut again: BTreeSet<EntityId> = inside.chain(changed.iter().copied()).collect();
+        // Finding and replacing the items of most objects takes longer than making all of them.
+        if again.len() > 8 && again.len() * 2 > self.scenery.items.len() {
+            return false;
+        }
+        if again.iter().any(|id| self.changes_more_than_itself(*id)) {
+            return false;
+        }
+        // Lines and ropes end on other objects.
+        again.extend(world.line.iter().map(|(id, _)| id));
+        again.extend(world.rope.iter().map(|(id, _)| id));
+        let picture = Picture::of_objects(&world.blocks(), &again);
+        let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
+        let is_hidden = |item: &Drawn| owner(item).is_some_and(|id| self.hidden.contains(&id));
+        let mut fresh: HashMap<u64, VecDeque<Drawn>> = HashMap::new();
+        for item in lindworm_link::picture_from(&picture, self.scenery.origin).items {
+            if !is_hidden(&item) {
+                fresh.entry(item.object).or_default().push_back(item);
+            }
+        }
+        let remade: HashSet<u64> = again.iter().map(|id| id.to_bits()).collect();
+        for item in &mut self.scenery.items {
+            if remade.contains(&item.object) {
+                let Some(new) = fresh.get_mut(&item.object).and_then(VecDeque::pop_front) else {
+                    return false;
+                };
+                *item = new;
+            }
+        }
+        fresh.values().all(VecDeque::is_empty)
+    }
+
+    /// Whether moving an object can change more of the picture than what it shows itself:
+    /// it takes a camera along, it is a part of an interface, which arranges the others,
+    /// or what is in front follows from how high up it stands.
+    fn changes_more_than_itself(&self, id: EntityId) -> bool {
+        let world = &self.world;
+        let mut around = std::iter::once(id).chain(world.objects.parents(id));
+        world.camera.has(id)
+            || around.any(|id| {
+                world.overlay.has(id)
+                    || world.drawing.get(id).is_some_and(|drawing| drawing.by_height)
+            })
     }
 
     /// Lets the particles fly on, while nothing else moves. Those of chosen objects also
@@ -186,9 +348,15 @@ impl Stage {
             if let DrawnLook::Particles(swarm) = &mut item.look
                 && let Some(now) = Swarm::of(&self.world.blocks(), EntityId::from_bits(item.object))
             {
-                *swarm = lindworm_link::swarm(&now);
+                *swarm = lindworm_link::swarm(&now, self.scenery.origin);
             }
         }
+    }
+
+    /// Whether the view went so far that the scenery should be seen from somewhere else, so
+    /// that nothing in it is less exact than the screen.
+    pub fn is_far_from(&self, middle: At) -> bool {
+        (0..2).any(|axis| (middle[axis] - f64::from(self.scenery.origin[axis])).abs() > CLOSE * 1.5)
     }
 
     /// Goes on with the particles that flew before something was changed.
@@ -203,11 +371,6 @@ impl Stage {
         self.drawn.contains(&id)
     }
 
-    /// Where the object was in the list of the scene when the stage was built.
-    pub fn place_in_scene(&self, id: u32) -> Option<usize> {
-        self.places.get(&id).copied()
-    }
-
     /// Finds out how large the texts are, and which keys they show. All of their letters
     /// are there from the start.
     pub fn measure(&mut self, keys: &KeyReader, media: Media) {
@@ -219,7 +382,10 @@ impl Stage {
         keys.fill_in(&mut self.scenery);
         media.fonts.measure(&mut self.scenery, media.pictures);
         let texts = self.scenery.items.iter().filter_map(|item| match &item.look {
-            DrawnLook::Text(words) => Some((item.object, words.area?)),
+            DrawnLook::Text(words) => {
+                let [center, half] = words.area?;
+                Some((item.object, [self.scenery.in_world(center), half.map(f64::from)]))
+            }
             _ => None,
         });
         self.texts = texts.collect();
@@ -277,7 +443,7 @@ impl Stage {
     }
 
     /// Where the point of the object is that moving it sets.
-    pub fn position(&self, id: u32) -> [f32; 2] {
+    pub fn position(&self, id: u32) -> At {
         point(self.place(id).position)
     }
 
@@ -305,6 +471,8 @@ impl Stage {
             Sized::Line
         } else if world.camera.has(entity) {
             Sized::Camera
+        } else if world.acoustics.get(entity).is_some_and(|area| point(area.size) != [0.0; 2]) {
+            Sized::Acoustics
         } else if world.stack.has(entity) {
             Sized::Contents
         } else {
@@ -325,7 +493,7 @@ impl Stage {
         if self.sized_entity(entity) == Sized::Tiles
             && let Some(area) = self.world.tiles.get(entity).and_then(|tiles| tiles.cells.bounds())
         {
-            return self.around_cells(entity, area);
+            return self.around_area(entity, area);
         }
         if let Some(figure) = self.entity_figure(entity) {
             return figure.bounds;
@@ -349,6 +517,8 @@ impl Stage {
         }
         let size = self.size(entity).unwrap_or([0.0; 2]);
         let scale = point(place.scale);
+        // The area of sound effects does not turn.
+        let angle = if self.sized_entity(entity) == Sized::Acoustics { 0.0 } else { angle };
         let half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
         Bounds { center: point(place.position), angle, half }
     }
@@ -368,9 +538,10 @@ impl Stage {
     }
 
     fn figure_of(&self, entity: EntityId, component: &str) -> Option<Figure> {
-        let (form, size, points) = self.form_of(entity, component)?;
+        let (form, size, points, offset) = self.form_of(entity, component)?;
         let place = self.world.objects.place(&self.world.place, entity);
         let Outline { middle, size, corners } = form.outline(size, points, place.scale);
+        let middle = middle + offset;
         let (size, scale) = (point(size), point(place.scale));
         let mut half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
         // A round collider is a circle.
@@ -383,13 +554,15 @@ impl Stage {
         Some(Figure { bounds, is_round, corners: corners.into_iter().map(point).collect() })
     }
 
-    fn form_of(&self, entity: EntityId, component: &str) -> Option<(Form, Vec2, &Points)> {
+    /// The form, size, points and offset of a shape or a collider.
+    fn form_of(&self, entity: EntityId, component: &str) -> Option<(Form, Vec2, &Points, Vec2)> {
         let world = &self.world;
         if component == "shape" {
-            world.shape.get(entity).map(|shape| (shape.form, shape.size, &shape.points))
+            let shape = world.shape.get(entity);
+            shape.map(|shape| (shape.form, shape.size, &shape.points, Vec2::ZERO))
         } else {
             let collider = world.collider.get(entity).filter(|_| component == "collider");
-            collider.map(|collider| (collider.form, collider.size, &collider.points))
+            collider.map(|it| (it.form, it.size, &it.points, it.offset))
         }
     }
 
@@ -403,9 +576,9 @@ impl Stage {
             points.truncate(points.len() - usize::from(self.world.line[entity].to.is_some()));
             return Some(points);
         }
-        let (form, _, points) = self.form_of(entity, component)?;
+        let (form, _, points, offset) = self.form_of(entity, component)?;
         let place = self.place(id);
-        let corners: Vec<At> = points.iter().map(|at| point(place.point(at))).collect();
+        let corners: Vec<At> = points.iter().map(|at| point(place.point(at + offset))).collect();
         (form == Form::Free && !corners.is_empty()).then_some(corners)
     }
 
@@ -426,7 +599,7 @@ impl Stage {
             let radius = width.min(height);
             let ends = [width - radius, height - radius];
             let corner = |place: usize| {
-                let angle = (place as f32 + 0.5) / ROUND as f32 * std::f32::consts::TAU;
+                let angle = (place as f64 + 0.5) / ROUND as f64 * std::f64::consts::TAU;
                 let way = [angle.cos(), angle.sin()];
                 [0, 1].map(|axis| way[axis] * radius + ends[axis].copysign(way[axis]))
             };
@@ -447,6 +620,10 @@ impl Stage {
         for part in [Some(component), self.twin(id, component)].into_iter().flatten() {
             changes.push(set(id, part, "form", "Free".to_owned()));
             changes.push(set(id, part, "points", text.clone()));
+            // The points say where it is from now on.
+            if part == "collider" && self.offset_of(id) != [0.0; 2] {
+                changes.push(set(id, part, "offset", vector([0.0; 2])));
+            }
         }
         changes
     }
@@ -514,7 +691,7 @@ impl Stage {
     /// Whether points are written in a component, also if its form does not use them.
     pub fn has_points(&self, id: u32, component: &str) -> bool {
         let form = self.entity(id).and_then(|entity| self.form_of(entity, component));
-        form.is_some_and(|(_, _, points)| !points.is_empty())
+        form.is_some_and(|(_, _, points, _)| !points.is_empty())
     }
 
     /// How a component looks, if it is a free form with points.
@@ -524,8 +701,8 @@ impl Stage {
     }
 
     /// A size in the world, as an object has to write it.
-    pub fn unscaled(&self, id: u32, size: [f32; 2]) -> [f32; 2] {
-        divide(size, point(self.place(id).scale)).map(f32::abs)
+    pub fn unscaled(&self, id: u32, size: At) -> At {
+        divide(size, point(self.place(id).scale)).map(f64::abs)
     }
 
     /// The outline of what the sprite of an object shows, in the world.
@@ -542,24 +719,51 @@ impl Stage {
         let seen = seen.ok_or_else(|| format!("The picture {} is missing", frame.picture))?;
         let line = outline::trace(&seen);
         let line = line.ok_or_else(|| format!("Nothing can be seen in {}", frame.picture))?;
-        let bounds = Bounds { center: item.center, angle: item.angle, half: item.half };
+        let bounds = Bounds {
+            center: self.scenery.in_world(item.center),
+            angle: item.angle.into(),
+            half: item.half.map(f64::from),
+        };
         let mirror = if frame.flip { -1.0 } else { 1.0 };
-        let pixel = [bounds.half[0] / seen.width as f32, bounds.half[1] / seen.height as f32];
+        let pixel = [bounds.half[0] / seen.width as f64, bounds.half[1] / seen.height as f64];
         let line: Vec<At> = line
             .into_iter()
             .map(|[x, y]| {
-                let x = (x * 2.0 - seen.width as f32) * pixel[0] * mirror;
-                [x, (seen.height as f32 - y * 2.0) * pixel[1]]
+                let x = (x * 2.0 - seen.width as f64) * pixel[0] * mirror;
+                [x, (seen.height as f64 - y * 2.0) * pixel[1]]
             })
             .collect();
         // Close enough that no step between pixels is left, and at large pictures no
         // detail that nobody would notice.
-        let pixels = (seen.width.max(seen.height) as f32 / 50.0).max(0.9);
+        let pixels = (seen.width.max(seen.height) as f64 / 50.0).max(0.9);
         let closeness = pixels * 2.0 * pixel[0].max(pixel[1]);
         let found = outline::few(&line, closeness, most);
         let found = found.ok_or_else(|| format!("What {} shows is too small", frame.picture))?;
         let straight = outline::straightened(&found, pixel.map(|half| half * 2.0));
         Ok(straight.into_iter().map(|at| bounds.outer(at)).collect())
+    }
+
+    /// The offset of the collider of an object, which is 0 0 without one.
+    fn offset_of(&self, id: u32) -> At {
+        let collider = self.entity(id).and_then(|id| self.world.collider.get(id));
+        collider.map_or([0.0; 2], |collider| point(collider.offset))
+    }
+
+    /// Where the object has to be so that its collider, which gives it its size, is inside of
+    /// these bounds.
+    fn place_beside_collider(&self, id: u32, bounds: Bounds) -> Option<At> {
+        let is_sized = self.sized(id) == Sized::Collider;
+        is_sized.then(|| self.place_for(id, "collider", bounds))
+    }
+
+    /// Where the object has to be so that the form of this component has its middle at that of
+    /// these bounds: beside it by the offset, for a collider.
+    pub fn place_for(&self, id: u32, component: &str, bounds: Bounds) -> At {
+        if component != "collider" {
+            return bounds.center;
+        }
+        let (offset, scale) = (self.offset_of(id), point(self.place(id).scale));
+        bounds.outer([0, 1].map(|axis| -offset[axis] * scale[axis]))
     }
 
     /// The collider that looks like the shape of the same object, or the other way round.
@@ -577,7 +781,7 @@ impl Stage {
     }
 
     /// Which part of a text is at the place of its object, as in [`lindworm_link::Words`].
-    fn anchor(&self, entity: EntityId) -> [f32; 2] {
+    fn anchor(&self, entity: EntityId) -> At {
         let Some(text) = self.world.text.get(entity) else { return [0.0; 2] };
         let across = match text.align {
             Align::Left => -1.0,
@@ -596,8 +800,11 @@ impl Stage {
     /// something looks.
     fn contents(&self, id: u32) -> impl Iterator<Item = Bounds> {
         let inside = self.contents.get(&id).into_iter().flatten().copied();
-        let sized = inside
-            .filter(|entity| !matches!(self.sized_entity(*entity), Sized::Camera | Sized::Nothing));
+        let is_part = |entity: &EntityId| {
+            let sized = self.sized_entity(*entity);
+            !matches!(sized, Sized::Camera | Sized::Acoustics | Sized::Nothing)
+        };
+        let sized = inside.filter(is_part);
         sized.map(|entity| self.entity_bounds(entity))
     }
 
@@ -607,7 +814,7 @@ impl Stage {
         let turned =
             Bounds { center: point(place.position), angle: radians(place.angle), half: [0.0; 2] };
         let corners = self.contents(id).flat_map(|bounds| bounds.corners());
-        let (mut least, mut most) = ([f32::MAX; 2], [f32::MIN; 2]);
+        let (mut least, mut most) = ([f64::MAX; 2], [f64::MIN; 2]);
         for corner in corners.map(|corner| turned.inner(corner)) {
             least = [0, 1].map(|axis| least[axis].min(corner[axis]));
             most = [0, 1].map(|axis| most[axis].max(corner[axis]));
@@ -620,7 +827,7 @@ impl Stage {
     }
 
     /// Width and height, without the scale of the object.
-    fn size(&self, entity: EntityId) -> Option<[f32; 2]> {
+    fn size(&self, entity: EntityId) -> Option<At> {
         let world = &self.world;
         match self.sized_entity(entity) {
             Sized::Shape => Some(point(world.shape.get(entity)?.size)),
@@ -630,8 +837,9 @@ impl Stage {
             // A common shape of screens.
             Sized::Camera => {
                 let height = number(world.camera.get(entity)?.height);
-                Some([height * lindworm_player::NORMAL_RATIO, height])
+                Some([height * f64::from(lindworm_player::NORMAL_RATIO), height])
             }
+            Sized::Acoustics => Some(point(world.acoustics.get(entity)?.size)),
             Sized::Collider | Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => None,
         }
     }
@@ -650,7 +858,7 @@ impl Stage {
 
     /// The place where the cells of a map begin, and the way from one cell to the next
     /// one to the right and up.
-    fn grid_of(&self, map: EntityId) -> (Bounds, [f32; 2]) {
+    fn grid_of(&self, map: EntityId) -> (Bounds, At) {
         let place = self.world.objects.place(&self.world.place, map);
         let (place, size) = self.world.tiles[map].grid(&place);
         let (size, scale) = (point(size), point(place.scale));
@@ -660,20 +868,107 @@ impl Stage {
     }
 
     /// The cell of a map at a point in the world.
-    pub fn cell_at(&self, map: EntityId, at: [f32; 2]) -> Cell {
+    pub fn cell_at(&self, map: EntityId, at: At) -> Cell {
         self.world.cell_at(map, to_vec(at))
     }
 
-    /// A box around the cells of a map between two corners.
-    pub fn around_cells(&self, map: EntityId, [low, high]: [Cell; 2]) -> Bounds {
+    /// How the cells of a map lie next to each other.
+    pub fn grid(&self, map: EntityId) -> Grid {
+        self.sheet_of(&self.world.tiles[map]).map_or(Grid::Square, |sheet| sheet.grid)
+    }
+
+    /// The box around a cell of a map.
+    pub fn around_cell(&self, map: EntityId, cell: Cell) -> Bounds {
         let (corner, side) = self.grid_of(map);
-        let sum = [low.x + high.x + 1, low.y + high.y + 1].map(|sum| sum as f32 / 2.0);
-        let count = [high.x - low.x + 1, high.y - low.y + 1].map(|count| count as f32);
+        let middle = self.grid(map).middle(cell).map(|quarters| quarters as f64 / 4.0);
         Bounds {
-            center: corner.outer([sum[0] * side[0], sum[1] * side[1]]),
-            half: [0, 1].map(|axis| count[axis] * side[axis] / 2.0),
+            center: corner.outer([middle[0] * side[0], middle[1] * side[1]]),
+            half: side.map(|side| side / 2.0),
             ..corner
         }
+    }
+
+    /// A box around all cells of a map from the first to the last one.
+    fn around_area(&self, map: EntityId, area: [Cell; 2]) -> Bounds {
+        let (corner, side) = self.grid_of(map);
+        let [low, high] = self.grid(map).room(area).map(|at| at.map(|quarters| quarters as f64));
+        let middle = [0, 1].map(|axis| (low[axis] + high[axis]) / 8.0 * side[axis]);
+        let half = [0, 1].map(|axis| (high[axis] - low[axis]) / 8.0 * side[axis]);
+        Bounds { center: corner.outer(middle), half, ..corner }
+    }
+
+    /// The part of a map that a box reaches, in quarters of its cells.
+    fn part_in(&self, map: EntityId, view: Bounds) -> [Quarters; 2] {
+        /// Further than any map goes.
+        const FAR: f64 = 1e9;
+        let (corner, side) = self.grid_of(map);
+        let corners = view.corners().map(|at| corner.inner(at));
+        let end = |axis: usize, pick: fn(f64, f64) -> f64| {
+            let at = corners.iter().map(|at| at[axis]).reduce(pick).unwrap_or(0.0);
+            if side[axis] > 0.0 { (at / side[axis] * 4.0).clamp(-FAR, FAR) } else { 0.0 }
+        };
+        [
+            [0, 1].map(|axis| end(axis, f64::min).floor() as i64),
+            [0, 1].map(|axis| end(axis, f64::max).ceil() as i64),
+        ]
+    }
+
+    /// The line around the cells of a map from the first to the last one, as pieces.
+    pub fn around_cells(&self, map: EntityId, area: [Cell; 2]) -> Vec<[At; 2]> {
+        let [low, high] = area;
+        let is_inside =
+            |cell: Cell| (low.x..=high.x).contains(&cell.x) && (low.y..=high.y).contains(&cell.y);
+        let is_at_edge = |cell: &Cell| {
+            cell.x == low.x || cell.x == high.x || cell.y == low.y || cell.y == high.y
+        };
+        let rows = (low.y..=high.y).flat_map(|y| {
+            // Between the first and the last row, only the ends are at the edge.
+            let all = (y == low.y || y == high.y || low.x == high.x).then_some(low.x..=high.x);
+            let ends = all.is_none().then_some([low.x, high.x]);
+            all.into_iter().flatten().chain(ends.into_iter().flatten()).map(move |x| (x, y))
+        });
+        let cells = rows.map(|(x, y)| Cell::new(x, y)).filter(is_at_edge);
+        cells.flat_map(|cell| self.cell_sides(map, cell, |next| !is_inside(next))).collect()
+    }
+
+    /// The lines between all cells of a map that are in a box. Nothing if there are too many to
+    /// see any of them, or if the cells are smaller than `least`.
+    pub fn cell_lines(&self, map: EntityId, view: Bounds, least: f64) -> Vec<[At; 2]> {
+        let ((_, side), grid) = (self.grid_of(map), self.grid(map));
+        if side.iter().any(|side| *side < least) {
+            return Vec::new();
+        }
+        let [low, high] = self.part_in(map, view);
+        let [first, last] = grid.around(low, high);
+        let cells = (first.y..=last.y).flat_map(|y| (first.x..=last.x).map(move |x| [x, y]));
+        let cells = cells.map(|[x, y]| Cell::new(x, y));
+        // Each line belongs to two cells, and one of them is above or on the right.
+        let is_first = |cell: Cell, next: Cell| {
+            let [from, to] = [cell, next].map(|cell| grid.middle(cell));
+            (to[1], to[0]) > (from[1], from[0])
+        };
+        let cells = cells.filter(|cell| grid.reaches(*cell, low, high));
+        cells.flat_map(|cell| self.cell_sides(map, cell, |next| is_first(cell, next))).collect()
+    }
+
+    /// The sides of a cell that lie next to certain others.
+    pub fn cell_sides(
+        &self,
+        map: EntityId,
+        cell: Cell,
+        is_wanted: impl Fn(Cell) -> bool,
+    ) -> Vec<[At; 2]> {
+        let ((corner, side), grid) = (self.grid_of(map), self.grid(map));
+        let middle = grid.middle(cell);
+        let place = |[x, y]: [i8; 2]| {
+            let [x, y] = [middle[0] + i64::from(x), middle[1] + i64::from(y)];
+            corner.outer([x as f64 / 4.0 * side[0], y as f64 / 4.0 * side[1]])
+        };
+        let sides = grid.sides();
+        let next = sides.iter().cycle().skip(1);
+        let sides = sides.iter().zip(next);
+        let sides = sides.filter(|((_, steps), _)| is_wanted(grid.beside(cell, *steps)));
+        sides.map(|((start, _), (end, _))| [place(*start), place(*end)]).collect()
     }
 
     /// The sides of solid tiles that things can touch. Only those of cells that are at least
@@ -685,31 +980,29 @@ impl Stage {
                 placed(&self.world.objects, entity).is_some_and(|id| self.is_hidden(id));
             let Some(sheet) = self.sheet_of(tiles).filter(|_| !is_hidden) else { continue };
             let (corner, side) = self.grid_of(entity);
-            let corners = view.corners().map(|corner| self.cell_at(entity, corner));
-            let [xs, ys] = [corners.map(|cell| cell.x), corners.map(|cell| cell.y)];
-            let least = |values: [i32; 4]| values.into_iter().fold(i32::MAX, i32::min);
-            let most = |values: [i32; 4]| values.into_iter().fold(i32::MIN, i32::max);
-            let low = Cell::new(least(xs), least(ys));
-            let high = Cell::new(most(xs), most(ys));
+            let grid = sheet.grid;
+            let [least, most] = self.part_in(entity, view);
+            let [low, high] = grid.around(least, most);
             let is_platform =
                 |tile: Tile| sheet.form(tile.number).is_some_and(TileForm::is_platform);
-            for (cell, tile) in tiles.cells.within(low, high) {
+            let is_seen = |(cell, _): &(Cell, Tile)| grid.reaches(*cell, least, most);
+            for (cell, tile) in tiles.cells.within(low, high).filter(is_seen) {
                 let is_wood = is_platform(tile);
                 // What goes through a platform can touch the tiles next to it.
-                let corners_at = |cell| {
+                let tile_at = |cell| {
                     let tile =
                         tiles.cells.get(cell).filter(|tile| is_wood || !is_platform(*tile))?;
-                    Some(sheet.form(tile.number)?.corners_of(tile))
+                    Some((sheet.form(tile.number)?, tile))
                 };
-                // Corners are counted in halves of a tile.
+                let middle = grid.middle(cell);
                 let place = |[x, y]: [i8; 2]| {
-                    let [x, y] = [(x, cell.x), (y, cell.y)]
-                        .map(|(half, cell)| cell as f32 + f32::from(half) / 2.0);
+                    let [x, y] = [(x, middle[0]), (y, middle[1])]
+                        .map(|(corner, middle)| (middle + i64::from(corner)) as f64 / 4.0);
                     corner.outer([x * side[0], y * side[1]])
                 };
-                let seen = edges(cell, corners_at).into_iter().filter(|edge| edge.is_open);
+                let seen = edges(grid, cell, tile_at).into_iter().filter(|edge| edge.is_open);
                 sides.extend(seen.map(|edge| {
-                    let along = [0, 1].map(|axis| f32::from(edge.end[axis] - edge.start[axis]));
+                    let along = [0, 1].map(|axis| f64::from(edge.end[axis] - edge.start[axis]));
                     // In a mirror, they go around the other way.
                     let way = (side[0] * side[1]).signum();
                     let along = [along[0] * side[0] * way, along[1] * side[1] * way];
@@ -737,7 +1030,7 @@ impl Stage {
         let (size, scale) = (point(particles.area), point(self.place(id).scale));
         let half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
         let is_round = particles.area_form != AreaForm::Box;
-        let bounds = Bounds { half, ..self.bounds(id) };
+        let bounds = Bounds { half, center: self.position(id), ..self.bounds(id) };
         (half != [0.0; 2]).then_some((bounds, is_round))
     }
 
@@ -752,28 +1045,108 @@ impl Stage {
         })
     }
 
-    /// The point where a hinge holds the object, and the middle of the other
-    /// object that it hangs on.
-    pub fn hinge(&self, id: u32) -> Option<([f32; 2], Option<[f32; 2]>)> {
-        let hinge = self.world.hinge.get(self.entity(id)?)?;
-        let other = hinge.to.map(|to| self.world.objects.place(&self.world.place, to));
-        Some((point(self.place(id).point(hinge.at)), other.map(|place| point(place.position))))
+    /// The hinge and the rail of an object, if it has them.
+    pub fn joints(&self, id: u32) -> impl Iterator<Item = Joint> {
+        let entity = self.entity(id);
+        let hinge = entity.and_then(|entity| self.world.hinge.get(entity));
+        let rail = entity.and_then(|entity| self.world.rail.get(entity));
+        hinge
+            .map(|hinge| self.hinge(id, hinge))
+            .into_iter()
+            .chain(rail.map(|rail| self.rail(id, rail)))
     }
 
-    /// Holds an object at another point in the world.
-    pub fn hinge_at(&self, id: u32, at: [f32; 2]) -> Change {
+    fn hinge(&self, id: u32, hinge: &Hinge) -> Joint {
         let place = self.place(id);
-        set(id, "hinge", "at", vector(point(place.inner_point(to_vec(at)))))
+        let at = point(place.point(hinge.at));
+        // The limits are about how it lies now: toward its middle, or else its right side.
+        let middle = point(place.position);
+        let zero = if middle == at {
+            radians(place.angle)
+        } else {
+            (middle[1] - at[1]).atan2(middle[0] - at[0])
+        };
+        let ends = [hinge.lowest, hinge.highest].map(|end| number(end).to_radians());
+        let turns = [zero + ends[0].min(ends[1]), zero + ends[0].max(ends[1])];
+        Joint {
+            at,
+            other: self.middle(hinge.to),
+            shape: JointShape::Turn(hinge.limited.then_some(turns)),
+        }
+    }
+
+    fn rail(&self, id: u32, rail: &Rail) -> Joint {
+        let at = point(self.place(id).point(rail.at));
+        let other = rail.to.map(|to| self.world.objects.place(&self.world.place, to));
+        let turned = other.map_or(0.0, |other| radians(other.angle));
+        let way = turned + number(rail.direction).to_radians();
+        let ends = [rail.lowest, rail.highest].map(number);
+        let limits = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+        Joint {
+            at,
+            other: self.middle(rail.to),
+            shape: JointShape::Line {
+                way: [way.cos(), way.sin()],
+                limits: rail.limited.then_some(limits),
+            },
+        }
+    }
+
+    fn middle(&self, of: Option<EntityId>) -> Option<At> {
+        of.map(|of| point(self.world.objects.place(&self.world.place, of).position))
+    }
+
+    /// Both ends of the rope of an object, as they are before anything moved.
+    pub fn rope_ends(&self, id: u32) -> Option<[At; 2]> {
+        let rope = self.world.rope.get(self.entity(id)?)?;
+        let place = self.place(id);
+        let to = rope.to.filter(|to| self.world.objects.get(*to).is_some());
+        let far = match to {
+            Some(to) => self.world.objects.place(&self.world.place, to).point(rope.there),
+            None => place.position + rope.there,
+        };
+        Some([point(place.point(rope.at)), point(far)])
+    }
+
+    /// Ties one end of the rope of an object to another point in the world.
+    pub fn rope_end_at(&self, id: u32, is_far: bool, at: At) -> Vec<Change> {
+        let Some(rope) = self.entity(id).and_then(|id| self.world.rope.get(id)) else {
+            return Vec::new();
+        };
+        let place = self.place(id);
+        let to = rope.to.filter(|to| self.world.objects.get(*to).is_some());
+        let (field, value) = match to {
+            _ if !is_far => ("at", place.inner_point(to_vec(at))),
+            Some(to) => {
+                let other = self.world.objects.place(&self.world.place, to);
+                ("there", other.inner_point(to_vec(at)))
+            }
+            None => ("there", to_vec(at) - place.position),
+        };
+        vec![set(id, "rope", field, vector(point(value)))]
+    }
+
+    /// Holds an object at another point in the world, with its hinge, its rail or both.
+    pub fn joint_at(&self, id: u32, at: At) -> Vec<Change> {
+        let place = self.place(id);
+        let inner = vector(point(place.inner_point(to_vec(at))));
+        let entity = self.entity(id);
+        let has = [
+            ("hinge", entity.is_some_and(|entity| self.world.hinge.has(entity))),
+            ("rail", entity.is_some_and(|entity| self.world.rail.has(entity))),
+        ];
+        let has = has.into_iter().filter(|(_, has)| *has);
+        has.map(|(component, _)| set(id, component, "at", inner.clone())).collect()
     }
 
     /// Puts an object that nothing else puts in its place somewhere in the world.
-    fn move_to(&self, document: &Document, id: u32, position: [f32; 2]) -> Change {
+    fn move_to(&self, document: &Document, id: u32, position: At) -> Change {
         let outer = self.outer(document.parent(id));
         set(id, "place", "position", vector(point(outer.inner_point(to_vec(position)))))
     }
 
     /// Turns an object to an angle in the world, in radians.
-    pub fn turn_to(&self, document: &Document, id: u32, angle: f32) -> Change {
+    pub fn turn_to(&self, document: &Document, id: u32, angle: f64) -> Change {
         let outer = radians(self.outer(document.parent(id)).angle);
         let degrees = (angle - outer).to_degrees().rem_euclid(360.0);
         set(id, "place", "angle", decimal(degrees, 1))
@@ -800,7 +1173,9 @@ impl Stage {
             let scale = if scale[axis] == 0.0 { 1.0 } else { scale[axis].abs() };
             bounds.half[axis] * 2.0 / scale
         });
-        let place = self.place_in_text(id, bounds).unwrap_or(bounds.center);
+        let place = self.place_in_text(id, bounds);
+        let place = place.or_else(|| self.place_beside_collider(id, bounds));
+        let place = place.unwrap_or(bounds.center);
         let mut changes = self.move_resized(document, id, place, bounds.half);
         match self.sized(id) {
             Sized::Shape => {
@@ -814,6 +1189,7 @@ impl Stage {
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
             Sized::Text => changes.extend(self.resize_text(id, bounds, size[0])),
             Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
+            Sized::Acoustics => changes.push(set(id, "acoustics", "size", vector(size))),
             Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => {}
         }
         changes
@@ -828,7 +1204,7 @@ impl Stage {
 
     /// Makes the letters of a text larger, and its width with them, so that the lines end
     /// where they did.
-    fn resize_text(&self, id: u32, bounds: Bounds, width: f32) -> Vec<Change> {
+    fn resize_text(&self, id: u32, bounds: Bounds, width: f64) -> Vec<Change> {
         let text = self.entity(id).and_then(|entity| self.world.text.get(entity));
         let Some(text) = text else { return Vec::new() };
         let growth = bounds.half[1] / self.bounds(id).half[1].max(0.001);
@@ -860,7 +1236,7 @@ impl Stage {
     }
 
     /// A collider that has the size of the shape or sprite keeps it.
-    fn resize_collider(&self, id: u32, size: [f32; 2]) -> Option<Change> {
+    fn resize_collider(&self, id: u32, size: At) -> Option<Change> {
         let entity = self.entity(id)?;
         let collider = self.world.collider.get(entity).filter(|known| known.form != Form::Free)?;
         let is_same = point(collider.size) == self.size(entity)?;
@@ -934,7 +1310,7 @@ fn points_up([x, y]: At) -> bool {
 fn around_points(points: &[At]) -> Bounds {
     let ends = [0, 1].map(|axis| {
         let along = || points.iter().map(|at| at[axis]);
-        (along().fold(f32::MAX, f32::min), along().fold(f32::MIN, f32::max))
+        (along().fold(f64::MAX, f64::min), along().fold(f64::MIN, f64::max))
     });
     let center = ends.map(|(low, high)| (low + high) / 2.0);
     Bounds { center, angle: 0.0, half: ends.map(|(low, high)| (high - low) / 2.0) }
@@ -954,7 +1330,7 @@ impl Figure {
         let ends = corners.iter().map(sized).zip(corners.iter().cycle().skip(1).map(sized));
         let sides: Vec<[At; 2]> = ends.map(|(start, end)| [start, end]).collect();
         // Free forms can go around the other way.
-        let area: f32 =
+        let area: f64 =
             sides.iter().map(|[start, end]| start[0] * end[1] - end[0] * start[1]).sum();
         let way = area.signum();
         let is_top = |[start, end]: &[At; 2]| {
@@ -976,29 +1352,29 @@ impl Figure {
 
 impl Bounds {
     /// A point from the world, seen from the middle of the box.
-    pub fn inner(&self, at: [f32; 2]) -> [f32; 2] {
+    pub fn inner(&self, at: At) -> At {
         turn([at[0] - self.center[0], at[1] - self.center[1]], -self.angle)
     }
 
     /// The reverse of [`Bounds::inner`].
-    pub fn outer(&self, inner: [f32; 2]) -> [f32; 2] {
+    pub fn outer(&self, inner: At) -> At {
         let turned = turn(inner, self.angle);
         [turned[0] + self.center[0], turned[1] + self.center[1]]
     }
 
-    pub fn contains(&self, at: [f32; 2], margin: f32) -> bool {
+    pub fn contains(&self, at: At, margin: f64) -> bool {
         let inner = self.inner(at);
         (0..2).all(|axis| inner[axis].abs() <= self.half[axis] + margin)
     }
 
-    pub fn corners(&self) -> [[f32; 2]; 4] {
+    pub fn corners(&self) -> [At; 4] {
         [[-1.0, 1.0], [1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]]
-            .map(|side: [f32; 2]| self.outer([side[0] * self.half[0], side[1] * self.half[1]]))
+            .map(|side: At| self.outer([side[0] * self.half[0], side[1] * self.half[1]]))
     }
 
     /// Moves the side or corner in the direction `side` to a point in the world.
     /// The other side stays, or moves the other way with `both_sides`.
-    pub fn drag(&self, side: [f32; 2], to: [f32; 2], ratio: bool, both_sides: bool) -> Bounds {
+    pub fn drag(&self, side: At, to: At, ratio: bool, both_sides: bool) -> Bounds {
         let inner = self.inner(to);
         let mut half = self.half;
         for axis in 0..2 {
@@ -1029,13 +1405,15 @@ pub fn set(object: u32, component: &str, field: &str, value: String) -> Change {
 }
 
 /// The closest point on a grid.
-pub fn snap(value: f32, step: f32) -> f32 {
+pub fn snap(value: f64, step: f64) -> f64 {
     (value / step).round() * step
 }
 
 /// A number the way it is stored, with at most this many digits after the point.
-pub fn decimal(value: f32, digits: usize) -> String {
-    let text = format!("{:.digits$}", value.clamp(-32_000.0, 32_000.0));
+pub fn decimal(value: impl Into<f64>, digits: usize) -> String {
+    /// As far as a number of the game goes.
+    const MOST: f64 = 2_147_483_647.0;
+    let text = format!("{:.digits$}", value.into().clamp(-MOST, MOST));
     let short = if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.')
     } else {
@@ -1044,7 +1422,7 @@ pub fn decimal(value: f32, digits: usize) -> String {
     if short == "-0" { "0".to_owned() } else { short.to_owned() }
 }
 
-pub fn vector([x, y]: [f32; 2]) -> String {
+pub fn vector([x, y]: [impl Into<f64>; 2]) -> String {
     format!("{} {}", decimal(x, 3), decimal(y, 3))
 }
 
@@ -1066,23 +1444,48 @@ pub fn points_text(points: &[At]) -> String {
     points.iter().map(|at| vector(*at)).collect::<Vec<_>>().join(", ")
 }
 
-fn turn([x, y]: [f32; 2], angle: f32) -> [f32; 2] {
+fn turn([x, y]: At, angle: f64) -> At {
     let (sin, cos) = angle.sin_cos();
     [x * cos - y * sin, x * sin + y * cos]
 }
 
-fn divide(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+fn divide(a: At, b: At) -> At {
     [0, 1].map(|axis| if b[axis] == 0.0 { a[axis] } else { a[axis] / b[axis] })
 }
 
 /// The closest value that rules can use. Only for editing: rules never see a
 /// float.
-fn from_f32(value: f32) -> Fx {
-    Fx::from_raw((value * 65_536.0).round() as i32)
+fn from_f64(value: f64) -> Fx {
+    Fx::saturating_from_raw((value * 65_536.0).round() as i64)
 }
 
-fn to_vec(point: [f32; 2]) -> Vec2 {
-    Vec2::new(from_f32(point[0]), from_f32(point[1]))
+fn number(value: Fx) -> f64 {
+    value.raw() as f64 / 65_536.0
+}
+
+/// A hinge or a rail, as the editor draws it.
+pub struct Joint {
+    /// Where it holds the object.
+    pub at: At,
+    /// The middle of the object that it hangs on or belongs to.
+    pub other: Option<At>,
+    pub shape: JointShape,
+}
+
+pub enum JointShape {
+    /// A hinge, with the angles of its limits around the point, counterclockwise.
+    Turn(Option<[f64; 2]>),
+    /// A rail: which way it goes, and how far back and forth it reaches.
+    Line { way: At, limits: Option<[f64; 2]> },
+}
+
+/// Counterclockwise.
+fn radians(angle: Angle) -> f64 {
+    f64::from(angle.raw()) / 65_536.0 * std::f64::consts::TAU
+}
+
+fn to_vec(point: At) -> Vec2 {
+    Vec2::new(from_f64(point[0]), from_f64(point[1]))
 }
 
 /// Reads a value the way the game will, and returns it in its shortest form.
@@ -1124,8 +1527,213 @@ object 00000003 Moon
         Document::new(Scene::parse(SCENE).unwrap())
     }
 
-    fn close(a: [f32; 2], b: [f32; 2]) -> bool {
+    fn close(a: At, b: At) -> bool {
         (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01
+    }
+
+    /// Moves every object of every scene on its own, and compares the stage that followed
+    /// with one that read everything again.
+    fn check_follows(mut document: Document) -> usize {
+        let scenes: Vec<String> = document.scenes().map(|(name, _)| name.to_owned()).collect();
+        let mut followed = 0;
+        for name in scenes {
+            assert!(document.open(&name));
+            let ids: Vec<u32> = document.scene().objects.iter().map(|object| object.id).collect();
+            for id in ids {
+                let mut stage = Stage::new(&document.alone());
+                let [x, y] = stage.position(id);
+                let changes = stage.move_all(&document, &[(id, [x + 0.75, y - 1.25])], None);
+                let is_move = changes.iter().all(|change| {
+                    matches!(change, Change::SetField { component, field, .. }
+                        if component == "place" && field == "position")
+                });
+                if !is_move || !document.apply("Move", changes) {
+                    continue;
+                }
+                if stage.follow(&document, &[Followed::position(id)]) {
+                    followed += 1;
+                    let read = Stage::new(&document.alone());
+                    let [got, want] = [&stage, &read].map(|stage| format!("{:?}", stage.scenery));
+                    assert!(got == want, "{name} {id:08x}:\n{got}\n{want}");
+                }
+                document.undo();
+                assert!(document.open(&name));
+            }
+        }
+        followed
+    }
+
+    /// Gives every field that can be followed of every object of every scene another value,
+    /// and compares the stage that followed with one that read everything again.
+    fn check_follows_sizes(mut document: Document) -> usize {
+        let scenes: Vec<String> = document.scenes().map(|(name, _)| name.to_owned()).collect();
+        let mut followed = 0;
+        for name in scenes {
+            assert!(document.open(&name));
+            let objects = document.scene().objects.clone();
+            for object in objects {
+                let id = object.id;
+                for (component, field, value) in [
+                    ("place", "angle", "35"),
+                    ("shape", "size", "1.5 0.75"),
+                    ("sprite", "size", "0.5 1.25"),
+                    ("collider", "size", "2 0.5"),
+                    ("text", "size", "0.7"),
+                    ("text", "width", "3"),
+                ] {
+                    if component != "place" && object.part(component).is_none() {
+                        continue;
+                    }
+                    let mut stage = Stage::new(&document.alone());
+                    let change = set(id, component, field, value.to_owned());
+                    if !document.apply("Change", [change]) {
+                        continue;
+                    }
+                    assert!(can_follow(component, field));
+                    let (component, field) = (component.to_owned(), field.to_owned());
+                    if stage.follow(&document, &[Followed { object: id, component, field }]) {
+                        followed += 1;
+                        let read = Stage::new(&document.alone());
+                        let [got, want] =
+                            [&stage, &read].map(|stage| format!("{:?}", stage.scenery));
+                        assert!(got == want, "{name} {id:08x} {value}:\n{got}\n{want}");
+                    }
+                    document.undo();
+                    assert!(document.open(&name));
+                }
+            }
+        }
+        followed
+    }
+
+    const TIED: &str = "lindworm-scene 1
+
+object 00000001 Post
+  place
+    position 0 4
+  shape
+
+object 00000002 Ball
+  place
+    position 3 0
+  shape
+  body
+  rope
+    to 00000001
+    there 0 0
+
+object 00000003 Lift
+  place
+    position -4 0
+  shape
+  body
+  rail
+    to 00000001
+    direction 90
+
+object 00000004 Laser
+  place
+    position -2 -2
+  line
+    to 00000001
+";
+
+    const CROWDED: &str = "lindworm-scene 1
+
+object 00000001 Post
+  place
+    position 0 4
+  shape
+
+object 00000002 Flag
+  in 00000001
+  place
+    position 1 0
+  shape
+  text
+    text Flag
+
+object 00000003 Ball
+  place
+    position 3 0
+  shape
+  rope
+    to 00000001
+
+object 00000004 Laser
+  place
+    position -2 -2
+  line
+    to 00000001
+
+object 00000005 Tree
+  place
+    position 5 0
+  shape
+  drawing
+    by_height true
+
+object 00000006 Eye
+  place
+  camera
+
+object 00000007 Panel
+  place
+  overlay
+
+object 00000008 Badge
+  in 00000007
+  place
+    position 1 1
+  shape
+";
+
+    #[test]
+    fn only_what_moved_is_drawn_anew_where_that_gives_the_same_picture() {
+        let mut document = Document::new(Scene::parse(CROWDED).unwrap());
+        // The rope of a hidden ball still ends on the post that moves.
+        for hidden in [HashSet::new(), HashSet::from([3])] {
+            let sight = || Sight { hidden: hidden.clone(), ..Sight::default() };
+            let mut stage = Stage::seen(&document.alone(), sight());
+            // A tree that is sorted by its height, a camera, and a part of an interface.
+            let others = [(5, false), (6, false), (8, false)];
+            for (id, is_enough) in [(1, true), (2, true), (4, true)].into_iter().chain(others) {
+                let [x, y] = stage.position(id);
+                let changes = stage.move_all(&document, &[(id, [x + 0.75, y - 1.25])], None);
+                assert!(document.apply("Move", changes));
+                assert!(stage.follow(&document, &[Followed::position(id)]));
+                assert_eq!(stage.redraw(&[Followed::position(id)]), is_enough, "{id}");
+                let read = Stage::seen(&document.alone(), sight());
+                let [got, want] = [&stage, &read].map(|stage| format!("{:?}", stage.scenery));
+                assert_eq!(got, want, "{id}");
+            }
+        }
+    }
+
+    #[test]
+    fn moving_without_reading_again_draws_the_same() {
+        let tied = Document::new(Scene::parse(TIED).unwrap());
+        assert_eq!(check_follows(tied), 4);
+        // Every scene of the arena, which has interfaces, stacks and copies.
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/arena/scenes");
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(format!("{folder}/{name}.scene")).unwrap();
+            Scene::parse(&text).unwrap()
+        };
+        let mut main = read("main");
+        for folder_in in ["", "parts/"] {
+            for file in std::fs::read_dir(format!("{folder}/{folder_in}")).unwrap() {
+                let path = file.unwrap().path();
+                let Some(stem) = path.file_stem().filter(|_| path.is_file()) else { continue };
+                let name = format!("{folder_in}{}", stem.to_string_lossy());
+                if name != "main" {
+                    main.others.push((name.clone(), read(&name)));
+                }
+            }
+        }
+        main.others.sort_by(|(one, _), (other, _)| one.cmp(other));
+        assert!(check_follows(Document::new(main.clone())) > 50);
+        assert!(check_follows_sizes(Document::new(main)) > 50);
     }
 
     #[test]
@@ -1144,8 +1752,8 @@ object 00000003 Moon
     fn a_number_with_too_many_digits_does_not_end_the_editor() {
         for values in [
             "burst 2000000000",
-            "rate 32767\n    life 32767\n    ahead true",
-            "burst 2147483647\n    rate 32767\n    life 32767\n    ahead true",
+            "rate 2147483647\n    life 2147483647\n    ahead true",
+            "burst 2147483647\n    rate 2147483647\n    life 2147483647\n    ahead true",
         ] {
             let scene = format!(
                 "lindworm-scene 1\n\nobject 00000001 Sparks\n  place\n  particles\n    {values}\n"
@@ -1172,7 +1780,7 @@ object 00000003 Moon
             let stage = Stage::new(&Scene::parse(&scene).unwrap());
             let map = stage.map(1).unwrap().0;
             let cell = Cell::new(1, 0);
-            let bounds = stage.around_cells(map, [cell, cell]);
+            let bounds = stage.around_cell(map, cell);
             assert_eq!(stage.cell_at(map, bounds.center), cell);
             (bounds.center, bounds.half)
         };
@@ -1228,6 +1836,47 @@ object 00000001 Ramp
     form Free
     points 0 0, 4 0, 4 2
 ";
+
+    const FOOT: &str = "lindworm-scene 1
+
+object 00000001 Tree
+  place
+    position 10 5
+    angle 90
+    scale 2 2
+  collider
+    size 1 0.5
+    offset 0 -1
+";
+
+    #[test]
+    fn a_collider_with_an_offset_is_shown_and_resized_where_it_is() {
+        let mut document = Document::new(Scene::parse(FOOT).unwrap());
+        let stage = Stage::new(document.scene());
+        // Down is to the right of what is turned by a quarter.
+        let bounds = stage.bounds(1);
+        assert!(close(bounds.center, [12.0, 5.0]) && close(bounds.half, [1.0, 0.5]), "{bounds:?}");
+        let wider = Bounds { center: [12.0, 6.0], half: [2.0, 0.5], ..bounds };
+        document.apply("Wider", stage.resize_to(&document, 1, wider, None));
+        let stage = Stage::new(document.scene());
+        let after = stage.bounds(1);
+        assert!(close(after.center, wider.center) && close(after.half, wider.half), "{after:?}");
+        // Its corners take the offset into its points, and nothing moves.
+        let corners = stage.corners_like(1, "collider").unwrap();
+        document.apply("Free", stage.go_around(1, "collider", &corners));
+        let free = Stage::new(document.scene()).bounds(1);
+        assert!(close(free.center, wider.center) && close(free.half, wider.half), "{free:?}");
+        let collider = document.scene().get(1).unwrap().part("collider").unwrap();
+        assert_eq!(collider.field("offset"), Some("0 0"));
+    }
+
+    #[test]
+    fn particles_come_from_the_object_and_not_from_its_collider() {
+        let text = format!("{FOOT}  particles\n    area 2 1\n");
+        let stage = Stage::new(Document::new(Scene::parse(&text).unwrap()).scene());
+        let (area, _) = stage.emitting(1).unwrap();
+        assert!(close(area.center, [10.0, 5.0]), "{area:?}");
+    }
 
     fn points(document: &Document, component: &str) -> String {
         let part = document.scene().get(1).unwrap().part(component).unwrap();
@@ -1305,7 +1954,7 @@ object 00000001 Ramp
         assert_eq!((both.center, both.half), ([0.0, 0.0], [3.0, 2.0]));
         let ratio = bounds.drag([1.0, 1.0], [3.0, 1.0], true, false);
         assert_eq!((ratio.center, ratio.half), ([1.0, 1.0], [2.0, 2.0]));
-        let turned = Bounds { angle: std::f32::consts::FRAC_PI_2, ..bounds };
+        let turned = Bounds { angle: std::f64::consts::FRAC_PI_2, ..bounds };
         let corner = turned.outer([-1.0, -1.0]);
         let larger = turned.drag([1.0, 1.0], [-4.0, 5.0], false, false);
         assert!(close(larger.outer([-larger.half[0], -larger.half[1]]), corner), "{larger:?}");
@@ -1381,7 +2030,7 @@ object 00000003 Right
             let mut document = Document::new(Scene::parse(&text).unwrap());
             let stage = measured(&document);
             let bounds = stage.bounds(1);
-            let drawn = crate::view::paint::bounds(&stage.scenery.items[0]);
+            let drawn = crate::view::paint::bounds(&stage.scenery, &stage.scenery.items[0]);
             assert!(close(bounds.center, drawn.center), "{align}: {bounds:?} {drawn:?}");
             // It is turned, so that its letters go up.
             assert!(close(bounds.center, [3.0, 2.0 - anchor * bounds.half[0]]), "{bounds:?}");
@@ -1467,41 +2116,41 @@ object 00000003 Right
 
 object 00000001 Giant
   place
-    position 32767 -32768
+    position 2147483647 -2147483648
     angle 45
-    scale 100 -32768
+    scale 100 -2147483648
   shape
-    size 1000 -32768
-    corner 32767
-    border -32768
+    size 1000 -2147483648
+    corner 2147483647
+    border -2147483648
 
 object 00000002 Child
   in 00000001
   place
-    position -32768 32767
-    scale 32767 32767
+    position -2147483648 2147483647
+    scale 2147483647 2147483647
   sprite
-    size 32767 -32768
+    size 2147483647 -2147483648
   hinge
-    at 32767 32767
+    at 2147483647 2147483647
 
 object 00000003 Grandchild
   in 00000002
   place
     position 30000 30000
-    scale 0 -32768
+    scale 0 -2147483648
   text
-    size -32768
+    size -2147483648
   collider
-    size 32767 32767
+    size 2147483647 2147483647
 
 object 00000004 Flat
   place
-    scale -32768 -32768
+    scale -2147483648 -2147483648
   shape
-    size -32768 -32768
+    size -2147483648 -2147483648
   camera
-    height 32767
+    height 2147483647
 ";
 
     /// Any scene that can be read can be shown and edited, whatever its numbers.
@@ -1514,8 +2163,8 @@ object 00000004 Flat
             let bounds = stage.bounds(id);
             assert!(bounds.center.iter().chain(&bounds.half).all(|value| value.is_finite()));
             assert_eq!(stage.colliders().count(), 1);
-            stage.hinge(2);
-            document.apply("Hinge", [stage.hinge_at(2, [-40_000.0, 40_000.0])]);
+            stage.joints(2).count();
+            document.apply("Hinge", stage.joint_at(2, [-40_000.0, 40_000.0]));
             document.apply("Move", [stage.move_to(&document, id, [40_000.0, -40_000.0])]);
             document.apply("Resize", stage.resize_to(&document, id, bounds, None));
             document.apply("Turn", [stage.turn_to(&document, id, 1.0)]);

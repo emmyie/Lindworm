@@ -1,8 +1,8 @@
+use std::mem;
 use std::sync::Arc;
 
-use lindworm_world::{Cells, PadBits};
-use serde::ser::SerializeSeq;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use lindworm_world::{Cells, Grid, PadBits, Quarters};
+use serde::{Deserialize, Serialize};
 
 use crate::{Hashes, block};
 
@@ -111,6 +111,8 @@ pub enum FromGame {
     Ready {
         engine: String,
         components: Vec<ComponentInfo>,
+        /// The tables of data, each with the fields of its rows.
+        tables: Vec<ComponentInfo>,
         bots: Vec<String>,
         /// What is checked after every tick.
         checks: Vec<String>,
@@ -158,6 +160,8 @@ pub enum FromGame {
     Traces(Traces),
     /// The answer to [`ToGame::Trace`] with `after`.
     MoreTraces(Traces),
+    /// The ticks before those of a [`FromGame::Traces`] that goes on.
+    EarlierTraces(Traces),
     Values(Vec<Watched>),
     History {
         rows: Rows,
@@ -187,7 +191,12 @@ pub struct Moment {
     pub tick: u32,
     /// The last tick of the run.
     pub end: u32,
-    pub objects: Vec<ObjectInfo>,
+    /// All objects, in the order of their places in the pool. While the message is on its way,
+    /// only those that are new or changed. It is the same list as in the moment before while
+    /// nothing changes.
+    pub objects: Arc<Vec<ObjectInfo>>,
+    /// The IDs of the objects that are gone, while the message is on its way.
+    pub gone_objects: Vec<u64>,
     /// The object that has the whole level inside of it.
     pub level: Option<u64>,
     /// What the window shows, from the bottom to the top. There is always one, and more if several
@@ -225,7 +234,7 @@ pub struct Work {
     pub picture: u32,
     /// Writing the moment before this one for the editor, and how many bytes it had.
     pub sending: u32,
-    pub bytes: u32,
+    pub bytes: u64,
     /// Keeping what is needed to go back to this tick, and how many bytes all of that has.
     pub keeping: u32,
     pub kept: u64,
@@ -311,6 +320,8 @@ pub struct ObjectInfo {
     pub part_of: Option<u64>,
     pub name: String,
     pub parent: Option<u64>,
+    /// Whether it is far from all players, and rests or runs slower.
+    pub far_away: bool,
 }
 
 /// The values of one object after a tick.
@@ -319,6 +330,9 @@ pub struct Watched {
     pub object: u64,
     /// The components with their fields.
     pub parts: Vec<(String, Vec<Value>)>,
+    /// Where it walks, if it is a pathfinder on its way: its place, and the corners that are
+    /// still ahead of it.
+    pub way: Vec<[f64; 2]>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -341,8 +355,10 @@ pub struct CrashInfo {
 }
 
 /// Something in a scene that the game could not use.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct IssueInfo {
+    /// The table and the row, if it is about a table of data.
+    pub row: Option<[String; 2]>,
     /// Empty for the main scene.
     pub scene: String,
     pub object: u32,
@@ -358,12 +374,11 @@ pub struct Traces {
     pub object: u64,
     pub first: u32,
     /// Where it was in the world.
-    pub path: Vec<Option<[f32; 2]>>,
+    pub path: Vec<Option<[f64; 2]>>,
     pub fields: Vec<FieldTrace>,
+    /// The older ticks of the same question follow, in [`FromGame::EarlierTraces`].
+    pub goes_on: bool,
 }
-
-/// Ticks of a longer run are left out of [`Traces`], beginning with the first.
-pub(crate) const LONGEST_TRACE: u32 = 20_000;
 
 impl Traces {
     /// The last tick that it is about.
@@ -375,25 +390,38 @@ impl Traces {
     /// returns false.
     #[must_use]
     pub fn append(&mut self, next: Traces) -> bool {
+        let fits = self.is_followed_by(&next);
+        if fits {
+            self.path.extend(next.path);
+            for (known, next) in self.fields.iter_mut().zip(next.fields) {
+                known.values.extend(next.values);
+            }
+        }
+        fits
+    }
+
+    /// Adds the ticks before these. If they do not fit to these, nothing changes, and it
+    /// returns false.
+    #[must_use]
+    pub fn prepend(&mut self, earlier: Traces) -> bool {
+        if !earlier.is_followed_by(self) {
+            return false;
+        }
+        let newer = mem::replace(self, earlier);
+        // Those that were added last tell whether more follows.
+        self.goes_on = newer.goes_on && self.goes_on;
+        self.append(newer)
+    }
+
+    /// Whether the ticks of `next` come right after these, of the same object and fields.
+    fn is_followed_by(&self, next: &Traces) -> bool {
         let is_same = |(one, other): (&FieldTrace, &FieldTrace)| {
             (&one.component, &one.field, &one.axis) == (&other.component, &other.field, &other.axis)
         };
-        let fits = self.object == next.object
+        self.object == next.object
             && self.last() + 1 == next.first
             && self.fields.len() == next.fields.len()
-            && self.fields.iter().zip(&next.fields).all(is_same);
-        if !fits {
-            return false;
-        }
-        self.path.extend(next.path);
-        let too_many = self.path.len().saturating_sub(LONGEST_TRACE as usize + 1);
-        self.path.drain(..too_many);
-        for (known, next) in self.fields.iter_mut().zip(next.fields) {
-            known.values.extend(next.values);
-            known.values.drain(..too_many);
-        }
-        self.first += too_many as u32;
-        true
+            && self.fields.iter().zip(&next.fields).all(is_same)
     }
 }
 
@@ -417,6 +445,9 @@ pub struct Scenery {
     pub is_clear: bool,
     /// Who sees it, or 0 for everybody.
     pub player: i32,
+    /// All places in it are seen from here, which is close to the center. An `f32` has too few
+    /// digits for places far away from the middle of the world.
+    pub origin: [i32; 2],
     pub center: [f32; 2],
     /// How much of the world fits on the screen from top to bottom.
     pub height: f32,
@@ -428,6 +459,18 @@ pub struct Scenery {
     pub items: Vec<Drawn>,
     /// Lines and circles for the person who makes the game, on top of everything.
     pub marks: Vec<Mark>,
+}
+
+impl Scenery {
+    /// Where one of its places is in the world.
+    pub fn in_world(&self, at: [f32; 2]) -> [f64; 2] {
+        [0, 1].map(|axis| f64::from(self.origin[axis]) + f64::from(at[axis]))
+    }
+
+    /// The reverse of [`Scenery::in_world`].
+    pub fn seen_from_origin(&self, at: [f64; 2]) -> [f32; 2] {
+        [0, 1].map(|axis| (at[axis] - f64::from(self.origin[axis])) as f32)
+    }
 }
 
 /// See [`lindworm_world::DebugDrawing`].
@@ -461,6 +504,8 @@ pub struct Drawn {
     /// After how many units it is there again, to the sides and up or down. With 0 it is only
     /// there once.
     pub repeat: [f32; 2],
+    /// Draw it also where it is smaller than a pixel.
+    pub stays: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -469,16 +514,18 @@ pub enum DrawnLook {
         /// The shorter sides are half circles.
         round: bool,
         /// Where a form with straight sides has its corners, in halves of the width and
-        /// height. There are none for a box and for something round.
-        corners: Vec<[f32; 2]>,
+        /// height. There are none for a box and for something round. Shapes of the same
+        /// form share them.
+        corners: Arc<[[f32; 2]]>,
         corner: f32,
         border: f32,
         border_color: [u8; 4],
     },
     Sprite(FrameInfo),
-    /// The center is where the cells begin, and `half` is half of a tile. The number of
-    /// the frame means nothing.
-    Tiles(FrameInfo, TileChunks, Vec<SwapInfo>),
+    /// The center is where [`MapInfo::start`] is, and `half` is half of a cell.
+    Tiles(MapInfo),
+    /// See [`lindworm_world::Look::TileRow`]. The rest is like that of the map.
+    TileRow(i64),
     /// `half` is half of how wide a line can be, or 0, and half the height of a capital
     /// letter.
     Text(Words),
@@ -491,6 +538,82 @@ pub enum DrawnLook {
         /// And not a line, which the same object can have as well.
         is_trail: bool,
     },
+}
+
+/// See [`lindworm_world::Painted`].
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct MapInfo {
+    /// Its number means nothing.
+    pub frame: FrameInfo,
+    /// Copying them costs next to nothing, however large the map is.
+    #[serde(with = "cells")]
+    pub cells: Cells,
+    /// Only between a game and the editor: if this is there, `cells` has only what changed
+    /// since the last picture, and these chunks, by their lower left cells, are gone.
+    pub gone: Option<Vec<[i32; 2]>>,
+    /// The tiles that stay visible far out, and the colors of some there. See
+    /// [`lindworm_world::Sheet::important`].
+    pub important: Vec<i32>,
+    pub map_colors: Vec<(i32, [u8; 4])>,
+    pub swaps: Vec<SwapInfo>,
+    #[serde(with = "grid")]
+    pub grid: Grid,
+    /// The left edge, the lower edge, the width and the height, in pixels.
+    pub ground: Option<[i32; 4]>,
+    pub by_row: bool,
+    /// See [`lindworm_world::Painted::start_near`].
+    pub start: Quarters,
+}
+
+/// The [`Cells`] of a map go over the pipe as a list of [`TileChunk`](super::TileChunk)s.
+mod cells {
+    use lindworm_world::{Cell, Cells};
+    use serde::de::Error as _;
+    use serde::ser::SerializeSeq;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::TileChunk;
+    use crate::block;
+
+    /// A [`TileChunk`] that owns nothing.
+    #[derive(Serialize)]
+    struct Borrowed<'a> {
+        corner: [i32; 2],
+        #[serde(serialize_with = "block::serialize")]
+        tiles: &'a [u32],
+    }
+
+    pub fn serialize<S: Serializer>(cells: &Cells, serializer: S) -> Result<S::Ok, S::Error> {
+        // The pipe needs to know how many there are before the first one.
+        let mut list = serializer.serialize_seq(Some(cells.count_chunks() as usize))?;
+        for (Cell { x, y }, tiles) in cells.chunks() {
+            list.serialize_element(&Borrowed { corner: [x, y], tiles })?;
+        }
+        list.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Cells, D::Error> {
+        let chunks = Vec::<TileChunk>::deserialize(deserializer)?.into_iter();
+        let chunks = chunks.map(|TileChunk { corner: [x, y], tiles }| (Cell::new(x, y), tiles));
+        Cells::from_chunks(chunks).ok_or_else(|| D::Error::custom("there is no such map"))
+    }
+}
+
+/// A [`Grid`] goes over the pipe as its place among all of them.
+mod grid {
+    use lindworm_world::Grid;
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(grid: &Grid, serializer: S) -> Result<S::Ok, S::Error> {
+        let place = Grid::ALL.iter().position(|other| other == grid);
+        serializer.serialize_u8(place.unwrap_or(0) as u8)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Grid, D::Error> {
+        let grid = Grid::ALL.get(usize::from(u8::deserialize(deserializer)?));
+        grid.copied().ok_or_else(|| D::Error::custom("there is no such grid"))
+    }
 }
 
 /// Tiles from `first` to `last` show the frame that is `by` higher. See
@@ -518,7 +641,8 @@ pub struct BendInfo {
 pub struct Swarm {
     pub frame: Option<FrameInfo>,
     pub round: bool,
-    pub corners: Vec<[f32; 2]>,
+    /// The same for all particles of the effect, and shared with the shapes that have them.
+    pub corners: Arc<[[f32; 2]]>,
     pub soft: f32,
     /// The oldest one first.
     pub dots: Vec<Dot>,
@@ -541,8 +665,8 @@ pub struct Dot {
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct Words {
     /// With the marks of [`lindworm_world::pieces`].
-    pub text: String,
-    pub font: String,
+    pub text: Arc<str>,
+    pub font: Arc<str>,
     /// The place of the item is at the left end (-1), in the middle (0) or at the right
     /// end (1) of the text, and at its bottom (-1), in the middle (0) or at its top (1).
     pub anchor: [f32; 2],
@@ -554,6 +678,8 @@ pub struct Words {
     pub shown: Option<u32>,
     /// The pictures between the letters, in their order.
     pub pictures: Vec<FrameInfo>,
+    /// Lines that are wider than the text get smaller instead of going on in the next one.
+    pub shrinks: bool,
     /// The keys for the actions in the text. Only the program that shows the game knows
     /// them.
     pub keys: Vec<KeyInfo>,
@@ -572,57 +698,6 @@ pub struct KeyInfo {
     pub label: String,
 }
 
-/// The chunks of a map, which over the pipe are a list of [`TileChunk`]s.
-///
-/// Copying them costs next to nothing however large the map is, which matters because
-/// a game is drawn from two sceneries in every frame.
-#[derive(Clone, Debug)]
-pub enum TileChunks {
-    /// Of a world in this program, which shares them.
-    Shared(Cells),
-    /// Read from the pipe.
-    Received(Arc<Vec<TileChunk>>),
-}
-
-impl TileChunks {
-    /// The lower left cell of each chunk, and its tiles as in [`TileChunk`].
-    pub fn iter(&self) -> impl Iterator<Item = ([i32; 2], &[u16])> {
-        let (shared, received) = match self {
-            TileChunks::Shared(cells) => (Some(cells), None),
-            TileChunks::Received(chunks) => (None, Some(chunks)),
-        };
-        let shared = shared.into_iter().flat_map(Cells::chunks);
-        let received = received.into_iter().flat_map(|chunks| chunks.iter());
-        shared
-            .map(|(corner, tiles)| ([corner.x, corner.y], tiles))
-            .chain(received.map(|chunk| (chunk.corner, &chunk.tiles[..])))
-    }
-}
-
-impl Serialize for TileChunks {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        /// A [`TileChunk`] that owns nothing.
-        #[derive(Serialize)]
-        struct Borrowed<'a> {
-            corner: [i32; 2],
-            #[serde(serialize_with = "block::serialize")]
-            tiles: &'a [u16],
-        }
-        // The pipe needs to know how many there are before the first one.
-        let mut list = serializer.serialize_seq(Some(self.iter().count()))?;
-        for (corner, tiles) in self.iter() {
-            list.serialize_element(&Borrowed { corner, tiles })?;
-        }
-        list.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for TileChunks {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(TileChunks::Received(Arc::new(Vec::deserialize(deserializer)?)))
-    }
-}
-
 /// A square part of a map.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct TileChunk {
@@ -631,18 +706,19 @@ pub struct TileChunk {
     /// [`lindworm_world::Tile::to_bits`] for each cell, row by row from the bottom. A
     /// row has [`lindworm_world::Cells::CHUNK_SIDE`] of them.
     #[serde(with = "block")]
-    pub tiles: Vec<u16>,
+    pub tiles: Vec<u32>,
 }
 
 /// One frame of a picture. See [`lindworm_world::Frame`].
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct FrameInfo {
-    pub picture: String,
+    pub picture: Arc<str>,
     pub columns: i32,
     pub rows: i32,
     pub number: i32,
     pub flip: bool,
     pub smooth: bool,
+    pub sharp_when_small: bool,
     /// How many pixels at each side are not stretched, and how wide they are in the world.
     pub edge: i32,
     pub edge_size: f32,
@@ -655,6 +731,19 @@ pub struct Soundscape {
     pub played: Vec<Heard>,
     /// What goes on until it is no longer in this list.
     pub going: Vec<Going>,
+    /// What happens to the sounds of each group that something happens to. The group `all`
+    /// is every sound.
+    pub effects: Vec<(String, Effects)>,
+}
+
+/// See [`lindworm_world::Effects`].
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Effects {
+    pub dull: f32,
+    pub hall: f32,
+    pub hall_size: f32,
+    pub echo: f32,
+    pub echo_after: f32,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -669,6 +758,8 @@ pub struct Going {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Heard {
     pub file: String,
+    /// Which sounds it belongs to.
+    pub group: String,
     pub volume: f32,
     /// From -1, which is left, to 1.
     pub pan: f32,
@@ -703,6 +794,8 @@ pub enum FieldKind {
     Angle,
     Color,
     Text,
+    /// A text for the rules, which nobody sees.
+    Name,
     Picture,
     Sound,
     Font,
@@ -717,18 +810,25 @@ pub enum FieldKind {
     Layers,
     Object,
     Choice(Vec<String>),
+    /// The name of a row in this table.
+    Row(String),
+    /// Several of these with commas between them.
+    List(Box<FieldKind>),
     Hidden,
 }
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::{Cell, Tile};
+    use lindworm_world::{Cell, Sheet, Tile};
 
     use super::*;
 
-    /// The pipe must not tell whether chunks are shared with a world or listed.
+    /// The cells of a map as a part of a message.
+    #[derive(PartialEq, Debug, Serialize, Deserialize)]
+    struct Sent(#[serde(with = "super::cells")] Cells);
+
     #[test]
-    fn shared_chunks_are_written_like_a_list_of_them() {
+    fn a_map_is_sent_as_a_list_of_its_chunks() {
         // Any numbers that look mixed, and are the same in every run.
         let mut state = 1u64;
         let mut number = |most: u64| {
@@ -757,24 +857,18 @@ mod tests {
                 .chunks()
                 .map(|(at, tiles)| TileChunk { corner: [at.x, at.y], tiles: tiles.to_vec() })
                 .collect();
-            let shared = TileChunks::Shared(cells.clone());
-            let bytes = postcard::to_stdvec(&shared).unwrap();
+            let bytes = postcard::to_stdvec(&Sent(cells.clone())).unwrap();
             assert_eq!(bytes, postcard::to_stdvec(&list).unwrap());
-            let read: TileChunks = postcard::from_bytes(&bytes).unwrap();
-            assert!(matches!(read, TileChunks::Received(_)));
-            let parts = |chunks: &TileChunks| {
-                chunks.iter().map(|(at, tiles)| (at, tiles.to_vec())).collect::<Vec<_>>()
-            };
-            let listed: Vec<_> = list.into_iter().map(|c| (c.corner, c.tiles)).collect();
-            assert_eq!(parts(&shared), listed);
-            assert_eq!(parts(&read), listed);
+            assert_eq!(postcard::from_bytes::<Sent>(&bytes).unwrap(), Sent(cells.clone()));
         }
         // Several maps in one message, one of them empty.
-        let layers = [Cells::default(), cells.clone(), cells].map(TileChunks::Shared);
+        let layers = [Cells::default(), cells.clone(), cells].map(Sent);
         let bytes = postcard::to_stdvec(&layers).unwrap();
-        let read: [TileChunks; 3] = postcard::from_bytes(&bytes).unwrap();
-        for (read, sent) in read.iter().zip(&layers) {
-            assert!(read.iter().eq(sent.iter()));
+        assert_eq!(postcard::from_bytes::<[Sent; 3]>(&bytes).unwrap(), layers);
+        // Chunks that no map has: a part of one, and one with nothing in it.
+        for (corner, bits) in [([3, 0], 1), ([0, 0], 0)] {
+            let bytes = postcard::to_stdvec(&[TileChunk { corner, tiles: vec![bits; 256] }][..]);
+            assert!(postcard::from_bytes::<Sent>(&bytes.unwrap()).is_err());
         }
     }
 
@@ -796,14 +890,16 @@ mod tests {
         }
         let is_read = |bytes: &[u8]| postcard::from_bytes::<TileChunk>(bytes).is_ok();
         let whole = written(&[0; 512]);
-        assert!(is_read(&whole) && is_read(&written(&[0; 256])));
-        for length in [0, 1, 255, 257, 511, 513, 1_024] {
+        assert!(is_read(&whole) && is_read(&written(&[0; 256])) && is_read(&written(&[0; 1_024])));
+        for length in [0, 1, 255, 257, 511, 513, 768, 1_023, 1_025, 2_048] {
             assert!(!is_read(&written(&vec![0; length])), "{length} bytes");
         }
-        // Nothing that is mirrored or turned, and numbers after the last one.
-        for bits in [0x2000_u16, 0x4000, 4_097, 0x1FFF] {
-            let mut tiles = [0; 512];
-            tiles[..2].copy_from_slice(&bits.to_le_bytes());
+        // Mirrored or turned without a tile, more turns than there are, and numbers after
+        // the last one.
+        let after = (Sheet::MOST * Sheet::MOST) as u32 + 1;
+        for bits in [1_u32 << 28, 1 << 29, 1 | 6 << 29, after] {
+            let mut tiles = [0; 1_024];
+            tiles[..4].copy_from_slice(&bits.to_le_bytes());
             assert!(!is_read(&written(&tiles)), "{bits:#x}");
         }
         assert!((0..whole.len()).all(|end| !is_read(&whole[..end])), "cut off");
@@ -812,25 +908,27 @@ mod tests {
     }
 
     #[test]
-    fn long_graphs_lose_their_first_ticks() {
+    fn graphs_grow_at_both_ends() {
         let traces = |first: u32, ticks: u32| {
             let values: Vec<Option<f32>> =
                 (first..first + ticks).map(|tick| Some(tick as f32)).collect();
             let field = FieldTrace { values: values.clone(), ..FieldTrace::default() };
-            let path = values.iter().map(|tick| Some([(*tick)?, 0.0])).collect();
-            Traces { object: 1, first, path, fields: vec![field] }
+            let path = values.iter().map(|tick| Some([f64::from((*tick)?), 0.0])).collect();
+            Traces { object: 1, first, path, fields: vec![field], goes_on: false }
         };
-        let mut known = traces(5, LONGEST_TRACE);
-        assert!(known.append(traces(LONGEST_TRACE + 5, 3)));
-        assert_eq!(known, traces(7, LONGEST_TRACE + 1));
-        assert_eq!(known.last(), LONGEST_TRACE + 7);
+        let mut known = traces(30_000, 20_001);
+        assert!(known.append(traces(50_001, 3)));
+        assert!(known.prepend(traces(0, 30_000)));
+        assert_eq!(known, traces(0, 50_004));
 
-        for wrong in [traces(LONGEST_TRACE + 9, 1), traces(LONGEST_TRACE + 7, 1)] {
+        for wrong in [traces(50_005, 1), traces(50_003, 1)] {
             assert!(!known.append(wrong), "a tick is missing or there twice");
         }
-        let mut other = traces(LONGEST_TRACE + 8, 1);
+        let mut other = traces(50_004, 1);
         other.fields[0].axis = "x".to_owned();
         assert!(!known.append(other), "the field has another kind of value now");
-        assert_eq!(known, traces(7, LONGEST_TRACE + 1), "nothing changed");
+        let mut known_late = traces(10, 5);
+        assert!(!known_late.prepend(traces(0, 9)), "a tick is missing");
+        assert_eq!((known, known_late), (traces(0, 50_004), traces(10, 5)), "nothing changed");
     }
 }

@@ -46,9 +46,7 @@ object 00000004 Portal
 
 object 00000005 Waves
   waves
-    first 10
-    more 6
-    haste 0.5
+    list hunters, herd, stampede
 
 object 00000006 Guide
   guide

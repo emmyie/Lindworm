@@ -9,6 +9,7 @@ use lindworm_world::{Actions, MAIN, Part, Scene, SceneObject};
 
 use crate::actions::part;
 use crate::effects::scene_text;
+use crate::outline::At;
 use crate::project::FileChange;
 use crate::stage::{Stage, vector};
 use crate::workspace::{Screen, Workspace};
@@ -50,6 +51,15 @@ button menu_press
 button menu_back
   Escape
   PadB
+";
+
+/// The bumpers of a controller turn pages. A game with tabs gets these two.
+const PAGE_ACTIONS: &str = "
+button menu_next_page
+  PadRightBumper
+
+button menu_last_page
+  PadLeftBumper
 ";
 
 /// What can be added to an interface.
@@ -151,18 +161,25 @@ pub fn making(document: &Document, name: &str) -> Option<Vec<Change>> {
         }
     }
     if name != BAR && scene_text(name).is_none() {
-        changes.extend(adding_actions(document));
+        changes.extend(adding_actions(document, false));
     }
     Some(changes)
 }
 
-/// The actions of menus, if the game has none yet and there is space for them.
-fn adding_actions(document: &Document) -> Option<Change> {
+/// The actions of menus, and with `tabs` those that turn pages, as far as the game has
+/// none of them yet and there is space for them.
+fn adding_actions(document: &Document, tabs: bool) -> Option<Change> {
     let actions = &document.all().actions;
-    let is_known =
-        ["menu_move", "menu_press", "menu_back"].iter().any(|it| actions.get(it).is_some());
-    let text = format!("{}\n{ACTIONS}", actions.write().trim_end());
-    let more = Actions::parse(&text).ok().filter(|_| !is_known)?;
+    let has_none = |names: &[&str]| names.iter().all(|it| actions.get(it).is_none());
+    let mut wanted = String::new();
+    if has_none(&["menu_move", "menu_press", "menu_back"]) {
+        wanted.push_str(ACTIONS);
+    }
+    if tabs && has_none(&["menu_next_page", "menu_last_page"]) {
+        wanted.push_str(PAGE_ACTIONS);
+    }
+    let text = format!("{}\n{wanted}", actions.write().trim_end());
+    let more = Actions::parse(&text).ok().filter(|_| !wanted.is_empty())?;
     Some(Change::SetActions(more))
 }
 
@@ -252,7 +269,7 @@ object {:08x} {name}
 /// Where a new part goes.
 struct Spot {
     parent: Option<u32>,
-    position: [f32; 2],
+    position: At,
 }
 
 /// Collects everything that one step adds, and gives ids to new objects.
@@ -289,10 +306,15 @@ impl Workspace {
         }
         let scene = source.as_ref().map(|(from, _)| *from);
         let scene = scene.or((ready == Ready::Tabs).then_some(BUTTON));
-        let changes = match scene {
+        let mut changes = match scene {
             Some(scene) => making(&self.document, scene).unwrap_or_default(),
-            None => adding_actions(&self.document).into_iter().collect(),
+            None => adding_actions(&self.document, false).into_iter().collect(),
         };
+        if ready == Ready::Tabs {
+            // They also get the actions that turn their pages.
+            changes.retain(|change| !matches!(change, Change::SetActions(_)));
+            changes.extend(adding_actions(&self.document, true));
+        }
         let next = self.document.new_id();
         let mut adding = Adding { next, objects: Vec::new(), changes, files: Vec::new() };
         let outer = self.outer_for(ready, &mut adding);
@@ -372,7 +394,7 @@ impl Workspace {
 
     /// The place inside of an object that is closest to a point in the world, or after
     /// everything else if it is a stack.
-    fn spot_in(&self, parent: Option<u32>, middle: [f32; 2]) -> Spot {
+    fn spot_in(&self, parent: Option<u32>, middle: At) -> Spot {
         let known = parent.filter(|id| self.stage.entity(*id).is_some());
         let position = match known {
             Some(id) => {
@@ -406,7 +428,7 @@ fn holder(stage: &Stage, document: &Document, selection: &[u32]) -> Option<u32> 
 
 /// Parts that are made of objects, and not a copy of a scene. Returns the outermost one.
 fn add_group(adding: &mut Adding, ready: Ready, name: String, spot: &Spot) -> u32 {
-    let inside = |parent: u32, x: f32, y: f32| Spot { parent: Some(parent), position: [x, y] };
+    let inside = |parent: u32, x: f64, y: f64| Spot { parent: Some(parent), position: [x, y] };
     match ready {
         Ready::List => adding.add(name, None, spot, vec![part("stack", &[])]),
         Ready::Panel => {
@@ -480,6 +502,21 @@ mod tests {
             workspace.undo().unwrap();
             assert_eq!(*workspace.document.all(), before, "{name}");
         }
+    }
+
+    #[test]
+    fn tabs_bring_the_actions_that_turn_their_pages() {
+        let mut bench = Bench::empty("ready-tabs", "Ready");
+        let workspace = &mut bench.workspace;
+        // A game that has the actions of menus, but not these.
+        workspace.update_stage();
+        workspace.add_ready(Ready::Button);
+        let has =
+            |workspace: &Workspace, name| workspace.document.all().actions.get(name).is_some();
+        assert!(has(workspace, "menu_press") && !has(workspace, "menu_next_page"));
+        workspace.update_stage();
+        workspace.add_ready(Ready::Tabs);
+        assert!(has(workspace, "menu_next_page") && has(workspace, "menu_last_page"));
     }
 
     #[test]

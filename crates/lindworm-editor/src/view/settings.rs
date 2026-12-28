@@ -104,6 +104,8 @@ pub struct SettingsWindow {
     taken: Option<(Action, Shortcut)>,
     problem: Option<String>,
     own_page: OwnPage,
+    /// What is typed into a list to find something there.
+    typed: String,
     /// The click that opened it is still going on.
     is_new: bool,
 }
@@ -117,6 +119,7 @@ impl Default for SettingsWindow {
             taken: None,
             problem: None,
             own_page: OwnPage::default(),
+            typed: String::new(),
             is_new: true,
         }
     }
@@ -297,7 +300,7 @@ impl SettingsWindow {
         match row {
             Row::Game(row) => {
                 if let Some(page) = &mut reach.game {
-                    game_rows::show(ui, rest, row, page);
+                    game_rows::show(ui, rest, row, page, &mut self.typed);
                 }
                 None
             }
@@ -844,7 +847,7 @@ mod tests {
         assert_eq!(bench.find("ctrl d"), ["Duplicate"]);
         assert_eq!(bench.find("theme"), ["other"]);
         assert_eq!(bench.find("alias"), ["Smooth edges (anti-aliasing)"]);
-        assert_eq!(bench.find("physics"), ["Gravity"]);
+        assert_eq!(bench.find("physics"), ["Gravity", "Bodies that lie still sleep"]);
         assert!(bench.find("nothing like this").is_empty());
     }
 }

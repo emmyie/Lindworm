@@ -149,6 +149,11 @@ impl View {
         View::whole(self.camera, self.center, self.height)
     }
 
+    /// How much of the height of the window it takes, from 0 to 1.
+    pub(crate) fn share_of_height(&self) -> Fx {
+        self.half.y
+    }
+
     pub fn is_whole(&self) -> bool {
         self.half == Vec2::new(Fx::ONE, Fx::ONE)
     }
@@ -186,7 +191,12 @@ impl View {
     /// The place in the world under the mouse, which is as in [`Keys::mouse_in_view`].
     pub fn under_mouse(&self, mouse: Vec2, window: u16) -> Vec2 {
         let mouse = if self.is_whole() { mouse } else { self.inner(mouse, window) };
-        self.center + mouse * (self.height * HALF)
+        // Saturating, so that a camera too tall or too far out does not stop the game.
+        let scale = self.height.saturating_mul(HALF);
+        Vec2::new(
+            self.center.x.saturating_add(mouse.x.saturating_mul(scale)),
+            self.center.y.saturating_add(mouse.y.saturating_mul(scale)),
+        )
     }
 
     /// Whether the mouse is in its part of the window.
@@ -211,17 +221,19 @@ impl View {
 
     /// The reverse of [`View::under_mouse`], for a [`Pad`].
     pub fn mouse_at(&self, place: Vec2, window: u16) -> [i16; 2] {
-        // A camera without any height must not stop the game.
-        let half = (self.height * HALF).max(Fx::ratio(1, 4));
-        let unit = Fx::int(Pad::MOUSE_UNIT.into()) / half;
+        // A camera without any height must not stop the game, and neither must one too tall.
+        let half = self.height.saturating_mul(HALF).max(Fx::ratio(1, 4));
+        let unit = Fx::int(Pad::MOUSE_UNIT.into()).saturating_div(half);
         // As far as a pad can point.
-        let most = half * Fx::ratio(799, 100);
+        let most = half.saturating_mul(Fx::ratio(799, 100));
         let clamped = |way: Vec2| Vec2::new(way.x.clamp(-most, most), way.y.clamp(-most, most));
-        let mut way = clamped(place - self.center);
+        let mut way = clamped(distance(self.center, place));
         if !self.is_whole() {
-            way = clamped(self.outer(way / half, window) * half);
+            let divided = Vec2::new(way.x.saturating_div(half), way.y.saturating_div(half));
+            let outer = self.outer(divided, window);
+            way = clamped(Vec2::new(outer.x.saturating_mul(half), outer.y.saturating_mul(half)));
         }
-        [way.x, way.y].map(|part| (part * unit).floor() as i16)
+        [way.x, way.y].map(|part| part.saturating_mul(unit).floor() as i16)
     }
 
     /// The reverse of [`View::inner`].
@@ -300,5 +312,15 @@ mod tests {
         // The middle of the right half is in the middle of the camera there.
         assert_eq!(right.under_mouse(Vec2::new(Fx::ratio(8, 9), Fx::ZERO), 0), vec2!(3, 4));
         assert!(right.has_mouse(vec2!(1, 0), 0) && !right.has_mouse(vec2!(-1, 0), 0));
+    }
+
+    /// A camera too tall or too far out looks strange and does not stop the game.
+    #[test]
+    fn a_camera_too_large_does_not_stop_the_game() {
+        let view = View::whole(None, Vec2::new(Fx::MAX, Fx::MAX), Fx::MAX);
+        for window in [0, 600, 3000] {
+            let _ = view.under_mouse(Vec2::new(Fx::int(8), Fx::int(-8)), window);
+            let _ = view.mouse_at(Vec2::new(Fx::MAX, Fx::MAX), window);
+        }
     }
 }

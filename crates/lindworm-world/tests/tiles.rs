@@ -74,6 +74,50 @@ fn assert_close(value: Fx, expected: Fx, by: Fx) {
     assert!((value - expected).abs() <= by, "{value} should be close to {expected}");
 }
 
+/// A wall one tile wide. The ball gets four units further in each tick.
+#[test]
+fn what_is_very_fast_does_not_fly_through_a_wall_of_tiles() {
+    let rows = ["..........#", "..........#", "..........#"];
+    let (mut world, _) = world(&rows);
+    let ball = loose(&mut world, vec2!(0.5, 1.5), Form::Round, vec2!(0.5, 0.5));
+    let velocity = vec2!(250, 0);
+    world.body.set(ball, Body { velocity, gravity: Fx::ZERO, ..Body::default() });
+    for _ in 0..20 {
+        step(&mut world);
+        assert!(world.place[ball].position.x < fx!(10), "{:?}", world.place[ball].position);
+    }
+}
+
+/// A rule moves a wall of tiles almost its own width in each tick, and the wall takes the box along.
+#[test]
+fn a_map_that_moves_fast_pushes_what_is_in_its_way() {
+    let (mut world, map) = world(&["#"]);
+    world.place[map].position = vec2!(-6, 0);
+    let ball = loose(&mut world, vec2!(0, 0.5), Form::Box, vec2!(1, 1));
+    world.body.set(ball, Body { gravity: Fx::ZERO, ..Body::default() });
+    run(&mut world, 1);
+    for _ in 0..12 {
+        world.place[map].position.x += fx!(0.9);
+        step(&mut world);
+        // The wall ends a unit to the right of where its object is, the box half a unit
+        // to the left of its middle.
+        let gap = world.place[ball].position.x - world.place[map].position.x - fx!(1.5);
+        assert!(gap > fx!(-0.1), "the wall is {} inside of the box", -gap);
+    }
+    assert!(world.place[ball].position.x > fx!(4));
+}
+
+/// The tiles deep inside of a block have no surface that could push anything out.
+#[test]
+fn what_is_deep_inside_of_a_wall_is_left_alone() {
+    let (mut world, _) = world(&["#########"; 9]);
+    let inside = loose(&mut world, vec2!(4.5, 4.5), Form::Box, vec2!(0.2, 0.2));
+    world.body.set(inside, Body { gravity: Fx::ZERO, ..Body::default() });
+    run(&mut world, 3);
+    assert_eq!(world.place[inside].position, vec2!(4.5, 4.5));
+    assert_eq!(world.touches.iter().count(), 0);
+}
+
 /// Whatever slides over a floor of tiles moves as if it were a single large box.
 #[test]
 fn nothing_gets_caught_where_tiles_meet() {
@@ -564,7 +608,7 @@ object 00000003 Box
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(600);
-    assert_eq!(end.hash(), 0x14b2_c3f7_661f_a2db, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0x7cb1_f7f8_c5fc_f1a6, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
@@ -576,4 +620,60 @@ fn a_ball_inside_of_a_floor_leaves_it_at_the_top() {
     let id = loose(&mut world, vec2!(1.5, 1.2), Form::Round, vec2!(0.5, 0.5));
     run(&mut world, 120);
     assert_close(world.place[id].position.y, fx!(2.25), fx!(0.03));
+}
+
+/// A box exactly as wide as a tile, standing on the floor of a map.
+fn tile_sized(rows: &[&str], at: Vec2) -> (World, EntityId) {
+    let (mut world, _) = world(rows);
+    let id = loose(&mut world, at, Form::Box, vec2!(1, 1));
+    world.body[id].upright = true;
+    run(&mut world, 10);
+    (world, id)
+}
+
+#[test]
+fn a_tile_sized_box_jumps_up_beside_a_wall_that_begins_above_it() {
+    for rows in [&["..#..", ".....", "#####"], &["#....", ".....", "#####"]] {
+        let (mut world, id) = tile_sized(rows, vec2!(1.5, 1.5));
+        world.body[id].velocity = vec2!(0, 8);
+        run(&mut world, 15);
+        let position = world.place[id].position;
+        assert!(position.y > fx!(2.5), "{rows:?}: it rose only to {position:?}");
+        assert_close(position.x, fx!(1.5), fx!(0.001));
+    }
+}
+
+#[test]
+fn a_tile_sized_box_walks_through_a_tunnel_as_high_as_it_is() {
+    let (mut world, id) = tile_sized(&["..####..", "........", "########"], vec2!(0.5, 1.5));
+    for _ in 0..90 {
+        world.body[id].velocity.x = fx!(4);
+        step(&mut world);
+    }
+    let position = world.place[id].position;
+    assert!(position.x > fx!(6), "it stopped at {position:?}");
+}
+
+#[test]
+fn a_tile_sized_box_falls_down_a_shaft_as_wide_as_it_is() {
+    let (mut world, id) = tile_sized(&["...", "#.#", "#.#", "#.#", "###"], vec2!(1.5, 4.5));
+    run(&mut world, 60);
+    assert_close(world.place[id].position.y, fx!(1.5), fx!(0.01));
+}
+
+/// A removed map is remembered as widely as its whole chunks, but waking goes by the seal,
+/// and the seal hashes only tiles. One that sleeps by the empty cells of a map stays asleep
+/// when the map is gone: inside the room of its chunks, outside the area of its tiles.
+#[test]
+fn a_map_gone_wakes_no_one_by_its_empty_cells() {
+    let (mut world, map) = world(&["#"]);
+    // Far from the one tile at 0, 0, but inside the chunk it sits in (16 by 16 cells).
+    let far = loose(&mut world, Vec2::new(fx!(10), fx!(0.5)), Form::Box, vec2!(1, 1));
+    world.body[far].gravity = fx!(0);
+    run(&mut world, 120);
+    assert!(world.touches.is_asleep(far), "nothing happens, so it sleeps");
+    world.objects.remove(map);
+    run(&mut world, 30);
+    assert!(world.touches.is_asleep(far), "the empty cells hold no tile that its seal could miss");
+    assert_eq!(world.place[far].position, Vec2::new(fx!(10), fx!(0.5)), "it did not move");
 }

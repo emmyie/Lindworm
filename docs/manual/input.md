@@ -14,6 +14,8 @@ Open the page **Input** at the top, or press **F8**.
 
 **Add key** also has keys for a second person at the same keyboard, for games with [several players](players.md#two-at-the-same-keyboard).
 
+Each side of Shift, Ctrl and Alt is a key of its own, such as `LeftShift` and `RightShift`, so that two people have one each. `Shift`, `Control` and `Alt` take either side. A key that you or a player presses on the page is kept with its side.
+
 A game can have 128 buttons and 8 directions.
 
 While you hold a key, the page shows what it does. If you play the game from this page, it runs next to it.
@@ -47,7 +49,7 @@ If you rename an action on the page, all texts follow, and so does your code whe
 
 ## Show the key in a text
 
-Write the name of an action in braces, such as `Press {jump}`. The game shows the key for it. A player who used the controller last sees the button of the controller.
+Write the name of an action in braces, such as `Press {jump}`. The game shows the key for it. A player who used the controller last sees the button of the controller. In a text that two players share, `{jump 2}` shows the key of player 2, and before anybody is player 2, the second keys of the keyboard.
 
 A picture can take the place of the name of a key. Save it as `pictures/keys/`, the name of the key as in `input.actions`, and `.png`: `pictures/keys/Space.png`, `pictures/keys/MouseLeft.png` or `pictures/keys/PadA.png`. It is as high as a capital letter. Keys without a picture keep their names.
 

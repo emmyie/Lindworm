@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek};
 use std::path::PathBuf;
@@ -17,6 +18,8 @@ use crate::speed::Speed;
 use crate::upgrade;
 
 /// A tick, or the start of the game, that takes longer counts as an endless loop.
+/// What is said when the AI gave up what the game was doing. Nobody hears it.
+const GIVEN_UP: &str = "given up";
 const LONGEST_TICK: Duration = Duration::from_secs(5);
 /// An answer, or the next sign that the game still works on one. Going through a long run
 /// once more can take minutes, but says so with each tick.
@@ -33,6 +36,7 @@ pub struct Game {
     /// It did not answer once, so its answers may no longer fit the questions.
     has_failed: bool,
     pub components: Vec<ComponentInfo>,
+    pub tables: Vec<ComponentInfo>,
     /// Their paths in the code, such as `bots::careful`.
     pub bots: Vec<String>,
     /// The same for what is checked after every tick.
@@ -165,6 +169,7 @@ impl Game {
             built: build.program,
             has_failed: false,
             components: Vec::new(),
+            tables: Vec::new(),
             bots: Vec::new(),
             checks: Vec::new(),
             warnings: build.warnings,
@@ -173,7 +178,8 @@ impl Game {
             strays_from: None,
         };
         match game.next(LONGEST_TICK)? {
-            FromGame::Ready { components, bots, checks, rules, .. } => {
+            FromGame::Ready { components, tables, bots, checks, rules, .. } => {
+                game.tables = tables;
                 game.speed = Speed::new(rules);
                 game.components = components;
                 game.bots = bots;
@@ -261,8 +267,16 @@ impl Game {
         self.printed.drain(..cut.unwrap_or(0));
     }
 
-    /// Starts anew, and repeats these inputs up to the end or to a crash.
-    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<Inputs>) -> Result<Repeated, Lost> {
+    /// Starts anew, and repeats these inputs up to the end or to a crash. `go_on` is told
+    /// how many ticks are done, and says whether to go on. If it says no, the game is in
+    /// the middle of the run, and can only be ended.
+    pub fn run(
+        &mut self,
+        seed: u64,
+        scene: &str,
+        inputs: Vec<Inputs>,
+        go_on: &mut dyn FnMut(u32) -> bool,
+    ) -> Result<Repeated, Lost> {
         self.printed.clear();
         self.strays_from = None;
         self.speed.replace(Vec::new());
@@ -274,7 +288,13 @@ impl Game {
             let message = self.next(LONGEST_TICK);
             match message.map_err(|problem| Lost { tick: done + 1, problem })? {
                 FromGame::Started { issues } => found = issues,
-                FromGame::Repeating { tick } => done = tick,
+                FromGame::Repeating { tick } => {
+                    done = tick;
+                    if !go_on(done) {
+                        self.has_failed = true;
+                        return Err(Lost { tick: done + 1, problem: GIVEN_UP.to_owned() });
+                    }
+                }
                 FromGame::Repeated { log, times } => {
                     lines = log;
                     self.speed.replace(times);
@@ -298,13 +318,24 @@ impl Game {
     }
 
     /// Lets a bot go on for at most this many ticks. There is no moment if the
-    /// game was lost.
-    pub fn play(&mut self, bot: &str, ticks: u32) -> (BotRun, Result<Moment, String>) {
+    /// game was lost. `go_on` is like that of [`run`](Self::run).
+    pub fn play(
+        &mut self,
+        bot: &str,
+        ticks: u32,
+        go_on: &mut dyn FnMut(usize) -> bool,
+    ) -> (BotRun, Result<Moment, String>) {
         self.process.send(ToGame::Play { bot: bot.to_owned(), ticks });
         let mut run = BotRun::default();
         loop {
             match self.next(LONGEST_TICK) {
-                Ok(FromGame::Pressed { input }) => run.inputs.push(input),
+                Ok(FromGame::Pressed { input }) => {
+                    run.inputs.push(input);
+                    if !go_on(run.inputs.len()) {
+                        self.has_failed = true;
+                        return (run, Err(GIVEN_UP.to_owned()));
+                    }
+                }
                 Ok(FromGame::Played { log, times }) => {
                     run.logs.push(log);
                     self.speed.push(times);
@@ -436,11 +467,15 @@ pub fn several(found: &[&ObjectInfo], wanted: &str, all: &[ObjectInfo]) -> Optio
 /// The paths of objects, with a count for those that share one.
 pub fn names_of(objects: &[ObjectInfo], all: &[ObjectInfo]) -> String {
     let mut names: Vec<(String, u32)> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
     for object in objects {
         let path = path_of(object, all);
-        match names.iter_mut().find(|(name, _)| *name == path) {
-            Some((_, count)) => *count += 1,
-            None => names.push((path, 1)),
+        match places.get(&path) {
+            Some(place) => names[*place].1 += 1,
+            None => {
+                places.insert(path.clone(), names.len());
+                names.push((path, 1));
+            }
         }
     }
     let names = names.into_iter().map(|(name, count)| match count {
@@ -482,7 +517,8 @@ mod tests {
     use super::*;
 
     fn object(id: u64, name: &str, scene_id: Option<u32>, part_of: Option<u64>) -> ObjectInfo {
-        ObjectInfo { id, name: name.to_owned(), scene_id, part_of, parent: part_of }
+        let (name, parent) = (name.to_owned(), part_of);
+        ObjectInfo { id, name, scene_id, part_of, parent, far_away: false }
     }
 
     #[test]

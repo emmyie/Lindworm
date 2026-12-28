@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use lindworm_sim::{Game, Sim};
+use lindworm_sim::{Before, Game, Sim};
 
 use crate::{Crash, PartLists, Recording, step_or_crash};
 
@@ -140,6 +140,9 @@ pub fn check_rollback<G: Game>(recording: &Recording<G>, depth: usize) -> Result
 /// save time is worked out from nothing, see [`Game::rebuilt`]. Catches such a shortcut
 /// that became wrong. A snapshot copies it as it is, so [`check_rollback`] cannot see that.
 ///
+/// It also follows the run with a copy that only takes over what changed, as every window does,
+/// see [`Before`]. Catches a change that nobody noted.
+///
 /// # Errors
 ///
 /// If the result differs from a plain run, or if [`play`] fails.
@@ -159,6 +162,17 @@ pub fn check_rebuild<G: Game>(recording: &Recording<G>, every: u32) -> Result<()
         }
         step_or_crash(&mut sim, inputs).map_err(RunError::Crash)?;
         expect_same(recording, &expected, &sim, "going on from a rebuilt state")?;
+    }
+    check_follow(recording, &expected)
+}
+
+fn check_follow<G: Game>(recording: &Recording<G>, expected: &[u64]) -> Result<(), RunError> {
+    let mut now = recording.first_state();
+    let mut before = Before::new(&mut now);
+    for inputs in recording.ticks() {
+        step_or_crash(&mut now, inputs).map_err(RunError::Crash)?;
+        before.follow(&mut now);
+        expect_same(recording, expected, before.sim(), "copying only what changed")?;
     }
     Ok(())
 }

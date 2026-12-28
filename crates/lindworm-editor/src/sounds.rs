@@ -10,8 +10,9 @@ use lindworm_world::Part;
 use crate::actions::part;
 use crate::assets::{Asset, KnownFiles};
 use crate::names::title;
+use crate::outline::At;
 use crate::project::files::name;
-use crate::project::{FileEntry, Folder};
+use crate::project::{Folder, OnDisk};
 use crate::workspace::Workspace;
 
 /// How long the loudspeakers stay open while there is nothing to hear.
@@ -62,10 +63,15 @@ impl SoundFiles {
         self.missing.iter().filter(|name| !self.exists(name))
     }
 
+    /// Changes together with the files of this kind.
+    pub fn version(&self) -> u64 {
+        self.files.version()
+    }
+
     /// Loads what is new or has changed.
-    pub fn refresh(&mut self, folder: &Folder, files: &[FileEntry]) {
+    pub fn refresh(&mut self, folder: &Folder, on_disk: &OnDisk) {
         let player = &mut self.player;
-        self.files.refresh(Asset::Sound, folder, files, |name, file| match file {
+        self.files.refresh(Asset::Sound, folder, on_disk, |name, file| match file {
             Some(file) => player.add(name, file),
             None => {
                 player.remove(name);
@@ -121,7 +127,7 @@ impl SoundFiles {
 
 impl Workspace {
     /// Makes an object that plays a sound as soon as it is there.
-    pub fn add_sound_object(&mut self, sound: &str, at: [f32; 2]) {
+    pub fn add_sound_object(&mut self, sound: &str, at: At) {
         let stem = name(sound).rsplit_once('.').map_or(sound, |(stem, _)| stem);
         let part: Part = part("sound", &[("file", sound)]);
         let name = title(&stem.replace(['-', ' '], "_"));
@@ -254,9 +260,15 @@ pub mod tests {
         assert_eq!(workspace.findings()[0].goal, Goal::File(Asset::Sound, "song.ogg".to_owned()));
 
         // The code puts this one together, and only plays it.
-        let heard = |file: &str| Heard { file: file.to_owned(), volume: 1.0, pan: 0.0, pitch: 1.0 };
+        let heard = |file: &str| Heard {
+            file: file.to_owned(),
+            group: "effects".to_owned(),
+            volume: 1.0,
+            pan: 0.0,
+            pitch: 1.0,
+        };
         let played = vec![heard("step3.wav"), heard("bell.wav"), heard("big/bell.wav")];
-        let now = Soundscape { played, going: Vec::new() };
+        let now = Soundscape { played, going: Vec::new(), effects: Vec::new() };
         workspace.sounds.note_missing(&now);
         let found: Vec<String> = texts(workspace);
         assert_eq!(found[3..], ["There is no sound step3.wav. The game wanted to play it."]);

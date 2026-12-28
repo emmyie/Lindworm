@@ -50,7 +50,9 @@ fn add_junk(world: &mut World, others: &[EntityId]) {
     match world.random.below(20) {
         0..5 => {
             let to = Some(one_of(world, others));
-            world.hinge.set(id, Hinge { to, at: vec2!(0.5, 0), spring: fx!(2) });
+            world
+                .hinge
+                .set(id, Hinge { to, at: vec2!(0.5, 0), spring: fx!(2), ..Hinge::default() });
         }
         5..10 => world.lifetime.set(id, Lifetime::of(fx!(0.3))),
         10..13 => {
@@ -59,7 +61,9 @@ fn add_junk(world: &mut World, others: &[EntityId]) {
         }
         13 => {
             let velocity = Vec2::new(fx!(300), fx!(-300));
-            world.body.set(id, Body { velocity, spin: Fx::MAX, ..Body::default() });
+            // The largest number there was when these runs were stored.
+            let spin = Fx::from_raw(i32::MAX.into());
+            world.body.set(id, Body { velocity, spin, ..Body::default() });
         }
         _ => {}
     }
@@ -149,7 +153,7 @@ fn a_storm_ends_the_same_way_on_every_system() {
     // See `docs/DETERMINISM.md` before you change these.
     assert_eq!(
         ends,
-        [0xa884_a11e_e2d0_ebd9, 0xd1d5_f50f_8273_685a, 0x10bc_e308_d1b4_d35d],
+        [0xa884_a11e_e2d0_ebd9, 0x391d_a94a_2d06_3b1b, 0x67f6_8396_bc3b_7a9b],
         "{ends:#018x?}"
     );
 }

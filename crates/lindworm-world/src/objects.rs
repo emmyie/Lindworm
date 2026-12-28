@@ -1,5 +1,7 @@
 use alloc::borrow::ToOwned;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use lindworm_sim::{Changes, EntityId, Pool, StateHash, StateHasher, Table, Watch, hash_fields};
@@ -29,27 +31,89 @@ pub struct Objects {
     level: Option<EntityId>,
     /// The objects of the scene that is being added, by their IDs in it. Empty
     /// between two ticks.
-    known: Vec<(u32, EntityId)>,
+    known: Known,
     /// The objects that were added in this tick, in their order. Empty between two ticks.
     new: Vec<EntityId>,
+    /// Those of a level in regions whose values are put away, as one bit for each place in
+    /// the pool. No zero words at the end.
+    away: Vec<u64>,
+    /// Only once somebody asked for [`Objects::children`].
+    children: Option<Children>,
+}
+
+/// Which objects are inside of which. It saves looking at all of them each time, and is no
+/// part of the state.
+#[derive(Clone, Default)]
+struct Children {
+    watch: Watch,
+    /// Those directly inside of each object.
+    inside: BTreeMap<EntityId, BTreeSet<EntityId>>,
+    /// What was noted for each place of the pool: the object, and what it was inside of.
+    noted: BTreeMap<u32, (EntityId, EntityId)>,
+}
+
+impl Children {
+    /// Takes over what became of the object at this place.
+    fn look_at(&mut self, index: u32, pool: &Pool<Object>) {
+        if let Some((id, parent)) = self.noted.remove(&index)
+            && let Some(inside) = self.inside.get_mut(&parent)
+        {
+            inside.remove(&id);
+            if inside.is_empty() {
+                self.inside.remove(&parent);
+            }
+        }
+        if let Some((id, Object { parent: Some(parent), .. })) = pool.at_index(index) {
+            self.noted.insert(index, (id, *parent));
+            self.inside.entry(*parent).or_default().insert(id);
+        }
+    }
+}
+
+/// The objects of the scene that is being added, by their IDs in it.
+#[derive(Clone, Default)]
+pub(crate) struct Known {
+    pub own: BTreeMap<u32, EntityId>,
+    /// Those of the scene around it, such as of a level whose region is added, in the order of
+    /// their IDs.
+    pub beside: Arc<[(u32, EntityId)]>,
+}
+
+impl Known {
+    fn is_empty(&self) -> bool {
+        self.own.is_empty() && self.beside.is_empty()
+    }
+
+    fn get(&self, scene_id: u32) -> Option<EntityId> {
+        let beside = || {
+            let place = self.beside.binary_search_by_key(&scene_id, |(known, _)| *known).ok()?;
+            Some(self.beside[place].1)
+        };
+        self.own.get(&scene_id).copied().or_else(beside)
+    }
 }
 
 impl Rebuild for Objects {
     fn rebuilt(&self) -> Objects {
-        let Objects { pool, removed, level, known: _, new: _ } = self;
+        let Objects { pool, removed, level, known: _, new: _, away, children: _ } = self;
         // What is known is only there while a scene is added, and what is new during a tick.
-        let (known, new) = (Vec::new(), Vec::new());
+        let (known, new) = (Known::default(), Vec::new());
         let pool = pool.without_shortcuts();
-        Objects { pool, removed: removed.clone(), level: *level, known, new }
+        let (removed, away) = (removed.clone(), away.clone());
+        Objects { pool, removed, level: *level, known, new, away, children: None }
     }
 }
 
 impl StateHash for Objects {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Objects { pool, removed, level, known: _, new: _ } = self;
+        let Objects { pool, removed, level, known: _, new: _, away, children: _ } = self;
         pool.hash_into(hasher);
         removed.hash_into(hasher);
         level.hash_into(hasher);
+        // Only if any object is away, so that other games keep the hashes that they stored.
+        if !away.is_empty() {
+            away.iter().for_each(|word| word.hash_into(hasher));
+        }
     }
 }
 
@@ -58,12 +122,30 @@ impl Objects {
         Objects::default()
     }
 
+    /// The same as [`Table::follow`].
+    pub fn follow(&mut self, now: &mut Objects, watch: &Watch) {
+        let Objects { pool, removed, level, known, new, away, children: _ } = now;
+        // It is found out again when somebody asks.
+        self.children = None;
+        self.away.clone_from(away);
+        self.pool.follow(pool, watch);
+        self.removed.clone_from(removed);
+        self.level = *level;
+        self.known.clone_from(known);
+        self.new.clone_from(new);
+    }
+
     /// Adds an object. Give it components by setting them in their tables.
     pub fn add(&mut self, name: &str) -> EntityId {
         let object = Object { name: name.to_owned(), parent: None, scene_id: None, part_of: None };
         let id = self.pool.add(object);
         self.new.push(id);
         id
+    }
+
+    /// Those that [`Objects::take_new`] would return.
+    pub(crate) fn new_ones(&self) -> &[EntityId] {
+        &self.new
     }
 
     /// The objects that were added since the last call, in their order.
@@ -105,8 +187,38 @@ impl Objects {
         self.pool.get_mut(id)
     }
 
+    /// Every object, but not those that are [away](Objects::is_away).
     pub fn iter(&self) -> impl Iterator<Item = (EntityId, &Object)> {
+        self.pool.iter().filter(|(id, _)| !self.is_marked(*id))
+    }
+
+    /// Every object, also those that are away.
+    pub fn iter_all(&self) -> impl Iterator<Item = (EntityId, &Object)> {
         self.pool.iter()
+    }
+
+    /// Whether an object of a level in regions is put away with its region. It has no
+    /// components meanwhile, but its ID stays what it is, and it comes back with them.
+    pub fn is_away(&self, id: EntityId) -> bool {
+        self.get(id).is_some() && self.is_marked(id)
+    }
+
+    fn is_marked(&self, id: EntityId) -> bool {
+        let (word, bit) = crate::resting::place_of(id);
+        self.away.get(word).is_some_and(|word| word & bit != 0)
+    }
+
+    pub(crate) fn set_away(&mut self, id: EntityId, is_away: bool) {
+        let (word, bit) = crate::resting::place_of(id);
+        if is_away {
+            self.away.resize(self.away.len().max(word + 1), 0);
+            self.away[word] |= bit;
+        } else if let Some(word) = self.away.get_mut(word) {
+            *word &= !bit;
+            while self.away.last() == Some(&0) {
+                self.away.pop();
+            }
+        }
     }
 
     /// The name, or nothing if the object is gone.
@@ -145,14 +257,14 @@ impl Objects {
     /// Also leaves what `stays` names, with everything inside of it.
     pub(crate) fn remove_all_but_main(&mut self, stays: impl Fn(EntityId) -> bool) {
         let stays = |id| core::iter::once(id).chain(self.parents(id)).any(&stays);
-        let ids = self.iter().map(|(id, _)| id);
+        let ids = self.iter_all().map(|(id, _)| id);
         let ids = ids.filter(|id| !self.is_in_main(*id) && !stays(*id));
         let ids: Vec<EntityId> = ids.collect();
         self.removed.extend(ids);
     }
 
     /// Looks up IDs in this scene from now on. Returns the one before.
-    pub(crate) fn know(&mut self, objects: Vec<(u32, EntityId)>) -> Vec<(u32, EntityId)> {
+    pub(crate) fn know(&mut self, objects: Known) -> Known {
         core::mem::replace(&mut self.known, objects)
     }
 
@@ -161,7 +273,7 @@ impl Objects {
         if self.known.is_empty() {
             return self.from_scene(scene_id);
         }
-        self.known.iter().find(|(known, _)| *known == scene_id).map(|(_, id)| *id)
+        self.known.get(scene_id)
     }
 
     /// The objects around this one, from the closest to the outermost.
@@ -170,6 +282,27 @@ impl Objects {
         let parents = core::iter::successors(parent(id), move |id| parent(*id));
         // Rules could put an object inside itself, which must not go on forever.
         (0..self.pool.count()).zip(parents).map(|(_, parent)| parent)
+    }
+
+    /// The objects directly inside of this one, in the order of their IDs, without those
+    /// that are [away](Objects::is_away). The first call looks at all objects, and later
+    /// ones only at what has changed.
+    pub fn children(&mut self, id: EntityId) -> Vec<EntityId> {
+        self.note_children();
+        let inside = self.children.iter().flat_map(|known| known.inside.get(&id)).flatten();
+        inside.copied().filter(|child| !self.is_marked(*child)).collect()
+    }
+
+    fn note_children(&mut self) {
+        let known = self.children.get_or_insert_with(Children::default);
+        let mut changed = Vec::new();
+        let noted = self.pool.noted(&known.watch);
+        if !noted.is_some_and(|noted| noted.take(|index| changed.push(index))) {
+            self.pool.watch(&known.watch);
+            (known.inside, known.noted) = Default::default();
+            changed = (0..self.pool.places()).collect();
+        }
+        changed.into_iter().for_each(|index| known.look_at(index, &self.pool));
     }
 
     /// Where an object is in the world, including every object it is inside of.
@@ -204,6 +337,21 @@ impl Objects {
         self.pool.watch(watch);
     }
 
+    /// The same as [`Table::at_index`].
+    pub(crate) fn at_index(&self, index: u32) -> Option<(EntityId, &Object)> {
+        self.pool.at_index(index)
+    }
+
+    /// The same as [`Table::noted`].
+    pub(crate) fn noted(&self, watch: &Watch) -> Option<&Changes> {
+        self.pool.noted(watch)
+    }
+
+    /// The same as [`Pool::places`].
+    pub(crate) fn places(&self) -> u32 {
+        self.pool.places()
+    }
+
     /// The same as [`Table::changes`].
     pub(crate) fn changes(&self, watch: &Watch) -> Option<&Changes> {
         self.pool.changes(watch)
@@ -230,6 +378,8 @@ impl Objects {
             if self.pool.remove(id).is_none() {
                 continue;
             }
+            // Whoever comes to this place in the pool next is not away.
+            self.set_away(id, false);
             gone += 1;
             if gone <= SEARCHES {
                 self.search_inside(id, &mut removed);
@@ -248,7 +398,7 @@ impl Objects {
     /// its own because its loop was slower as a part of the larger one.
     #[inline(never)]
     fn search_inside(&self, id: EntityId, found: &mut Vec<EntityId>) {
-        let inside = self.iter().filter(|(_, object)| object.parent == Some(id));
+        let inside = self.iter_all().filter(|(_, object)| object.parent == Some(id));
         found.extend(inside.map(|(id, _)| id));
     }
 
@@ -256,7 +406,7 @@ impl Objects {
     /// that those inside of the same one are next to each other, in the order of
     /// their IDs, which is the order in which `iter` finds them.
     fn by_parent(&self) -> Vec<(EntityId, EntityId)> {
-        let inside = self.iter().filter_map(|(id, object)| Some((object.parent?, id)));
+        let inside = self.iter_all().filter_map(|(id, object)| Some((object.parent?, id)));
         let mut inside: Vec<(EntityId, EntityId)> = inside.collect();
         inside.sort();
         inside
@@ -381,5 +531,34 @@ mod tests {
             }
         }
         assert!(long_rounds > 1000, "the index is hardly used: {long_rounds}");
+    }
+
+    #[test]
+    fn children_are_what_a_look_at_all_objects_finds() {
+        let mut rng = Rng::new(21, 0);
+        let mut objects = Objects::new();
+        let mut any = Vec::new();
+        for round in 0..2000 {
+            let count = rng.below(3);
+            add_some(&mut objects, &mut rng, &mut any, count);
+            if !any.is_empty() && rng.below(3) == 0 {
+                objects.remove(pick(&mut rng, &any));
+                objects.clean_up();
+            }
+            if !any.is_empty() && rng.below(20) == 0 {
+                objects.set_away(pick(&mut rng, &any), rng.below(2) == 0);
+            }
+            if rng.below(300) == 0 {
+                // A clone notes nothing yet, so it looks at everything once more.
+                objects = objects.clone();
+            }
+            if any.is_empty() || rng.below(2) == 0 {
+                continue;
+            }
+            let around = pick(&mut rng, &any);
+            let inside = objects.iter().filter(|(_, object)| object.parent == Some(around));
+            let expected: Vec<EntityId> = inside.map(|(id, _)| id).collect();
+            assert_eq!(objects.children(around), expected, "round {round}");
+        }
     }
 }

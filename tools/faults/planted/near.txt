@@ -53,8 +53,10 @@ Changes of all values at once are not noted
 test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
 @ crates/lindworm-sim/src/storage.rs
 <<<
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (EntityId, &mut T)> {
         self.watched.note_all();
 ---
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (EntityId, &mut T)> {
 >>>
 
 === another-parent-is-not-noted
@@ -106,13 +108,19 @@ A copy goes on with the notes of the original
 test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
 @ crates/lindworm-sim/src/storage.rs
 <<<
-        Watched(None)
+    fn clone(&self) -> Watched {
+        Watched(Vec::new())
     }
-}
 ---
-        let mut w = Watched(None); if let Some(c) = &self.0 { w.start(&c.watch) } w
+    fn clone(&self) -> Watched {
+        let mut copy = Watched(Vec::new());
+        for changes in &self.0 {
+            if let Some(watch) = changes.watch.upgrade() {
+                copy.start(&Watch(watch));
+            }
+        }
+        copy
     }
-}
 >>>
 
 === notes-for-another-index-count-for-this-one
@@ -120,9 +128,10 @@ Notes for another index count for this one
 test: -p lindworm-sim --lib storage::tests::a_watched_table_notes_every_way_to_change_it
 @ crates/lindworm-sim/src/storage.rs
 <<<
-        Arc::ptr_eq(&self.0, &other.0)
+        core::ptr::eq(self.watch.as_ptr(), Arc::as_ptr(&watch.0))
 ---
-        { let _ = other; true }
+        let _ = watch;
+        true
 >>>
 
 === what-is-inside-of-a-changed-object-is-forgotten
@@ -130,17 +139,17 @@ What is inside of a changed object is forgotten
 test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-        let Some((_, inside)) = self.inside.at_index(index) else { return };
+            self.family.with_inner(index, |index| self.put(index, world));
 ---
-        let Some((_, inside)) = self.inside.at_index(index).filter(|_| false) else { return };
+            self.put(index, world);
 >>>
 
 === only-the-first-level-inside-is-updated
 Only the first level inside is updated
 test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
-@ crates/lindworm-world/src/physics/index.rs
+@ crates/lindworm-world/src/physics/lists.rs
 <<<
-            waiting.extend(self.inside.get(id).into_iter().flatten());
+                open.extend(one(&relatives.inner));
 ---
 >>>
 
@@ -149,11 +158,10 @@ What is inside of something inside stops one too early
 test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-        inner = outer;
-    }
+            self.family.put(*index, outer.map(EntityId::index).filter(|outer| *outer < count));
 ---
-        inner = outer; break;
-    }
+            let outer = outer.filter(|_| collider.at_index(*index).is_some());
+            self.family.put(*index, outer.map(EntityId::index).filter(|outer| *outer < count));
 >>>
 
 === the-index-does-not-ask-for-changed-objects
@@ -161,9 +169,9 @@ The index does not ask for changed objects
 test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-            world.objects.changes(&self.watch)?,
+            [objects.noted(&self.watch)?, place.noted(&self.watch)?, collider.noted(&self.watch)?];
 ---
-            world.place.changes(&self.watch)?,
+            [place.noted(&self.watch)?, place.noted(&self.watch)?, collider.noted(&self.watch)?];
 >>>
 
 === the-index-does-not-ask-for-changed-places
@@ -171,9 +179,9 @@ The index does not ask for changed places
 test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-            world.place.changes(&self.watch)?,
+            [objects.noted(&self.watch)?, place.noted(&self.watch)?, collider.noted(&self.watch)?];
 ---
-            world.collider.changes(&self.watch)?,
+            [objects.noted(&self.watch)?, collider.noted(&self.watch)?, collider.noted(&self.watch)?];
 >>>
 
 === the-index-does-not-ask-for-changed-colliders
@@ -181,9 +189,9 @@ The index does not ask for changed colliders
 test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-            world.collider.changes(&self.watch)?,
+            [objects.noted(&self.watch)?, place.noted(&self.watch)?, collider.noted(&self.watch)?];
 ---
-            world.place.changes(&self.watch)?,
+            [objects.noted(&self.watch)?, place.noted(&self.watch)?, place.noted(&self.watch)?];
 >>>
 
 === objects-without-a-usual-parent-are-forgotten
@@ -191,8 +199,9 @@ Objects without a usual parent are forgotten
 test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-        found.extend(&made.strange);
+            self.lists.put(index, None);
 ---
+            self.lists.take_out(index);
 >>>
 
 === objects-without-a-usual-parent-are-not-recognized
@@ -200,39 +209,33 @@ Objects without a usual parent are not recognized
 test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_itself
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-            if objects.get(outermost).is_none_or(|object| object.parent.is_some()) {
+        if objects.get(outermost).is_none_or(|object| object.parent.is_some()) {
 ---
-            if objects.get(outermost).is_none_or(|_| false) {
->>>
-
-=== objects-of-a-parent-that-is-gone-are-forgotten
-Objects of a parent that is gone are forgotten
-test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
-@ crates/lindworm-world/src/physics/index.rs
-<<<
-            if objects.get(outermost).is_none_or(|object| object.parent.is_some()) {
----
-            if objects.get(outermost).is_some_and(|object| object.parent.is_some()) {
+        if objects.get(outermost).is_none_or(|_| false) {
 >>>
 
 === the-first-64-changes-are-skipped
 The first 64 changes are skipped
 test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
-@ crates/lindworm-world/src/physics/index.rs
+@ crates/lindworm-sim/src/storage.rs
 <<<
-        for word in 0..words {
+                let places = self.words[word as usize].swap(0, Relaxed);
+                bits(64 * word, places).for_each(&mut found);
 ---
-        for word in 1..words {
+                let places = self.words[word as usize].swap(0, Relaxed);
+                bits(64 * word, places).filter(|place| *place >= 64).for_each(&mut found);
 >>>
 
 === only-one-of-64-changes-is-seen
 Only one of 64 changes is seen
-test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
-@ crates/lindworm-world/src/physics/index.rs
+test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_as_a_look_at_every_collider
+@ crates/lindworm-sim/src/storage.rs
 <<<
-                bits &= bits - 1;
+                let places = self.words[word as usize].swap(0, Relaxed);
+                bits(64 * word, places).for_each(&mut found);
 ---
-                bits = 0;
+                let places = self.words[word as usize].swap(0, Relaxed);
+                bits(64 * word, places).take(1).for_each(&mut found);
 >>>
 
 === changes-of-what-is-inside-are-skipped
@@ -240,9 +243,17 @@ Changes of what is inside are skipped
 test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-            if self.has(id.index()) {
+        for index in changed {
+            self.family.with_inner(index, |index| self.put(index, world));
+        }
 ---
-            if !self.has(id.index()) {
+        for index in &changed {
+            self.family.with_inner(*index, |inner| {
+                if inner == *index || changed.contains(&inner) {
+                    self.put(inner, world);
+                }
+            });
+        }
 >>>
 
 === places-are-not-watched-again-after-a-change
@@ -250,16 +261,16 @@ Places are not watched again after a change
 test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-        place.watch(&made.watch);
+        place.watch(&nearby.watch);
 ---
 >>>
 
 === an-object-can-be-found-twice
 An object can be found twice
 test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
-@ crates/lindworm-world/src/physics/near.rs
+@ crates/lindworm-world/src/physics/index.rs
 <<<
-    found.dedup();
+        found.dedup();
 ---
 >>>
 
@@ -268,9 +279,10 @@ Areas are too small
 test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-            let area = Area::around(place.position.into(), reach_at_most(collider, &place));
+        let area = Area::around(middle.into(), reach_at_most(own, &place));
 ---
-            let area = Area::around(place.position.into(), reach_at_most(collider, &place) * super::fine::Fine::ratio(1, 4));
+        let reach = reach_at_most(own, &place) * super::fine::Fine::ratio(1, 4);
+        let area = Area::around(middle.into(), reach);
 >>>
 
 === the-place-inside-of-the-parent-counts-as-the-place-in-the-world
@@ -278,15 +290,15 @@ The place inside of the parent counts as the place in the world
 test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-            let place = objects.place(place, id);
+        let place = objects.place(place, id);
 ---
-            let place = place.get(id).cloned().unwrap_or_default();
+        let place = place.get(id).cloned().unwrap_or_default();
 >>>
 
 === an-area-leaves-out-one-corner
 An area leaves out one corner
-test: -p lindworm-world --lib physics::areas::tests::it_finds_exactly_the_areas_that_meet
-@ crates/lindworm-world/src/physics/areas.rs
+test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
+@ crates/lindworm-world/src/physics/area.rs
 <<<
             high: Fine2::new(high.x.max(other.high.x), high.y.max(other.high.y)),
 ---
@@ -295,8 +307,8 @@ test: -p lindworm-world --lib physics::areas::tests::it_finds_exactly_the_areas_
 
 === a-group-of-areas-leaves-out-the-low-corner
 A group of areas leaves out the low corner
-test: -p lindworm-world --lib physics::areas::tests::it_finds_exactly_the_areas_that_meet
-@ crates/lindworm-world/src/physics/areas.rs
+test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
+@ crates/lindworm-world/src/physics/area.rs
 <<<
             low: Fine2::new(low.x.min(other.low.x), low.y.min(other.low.y)),
 ---
@@ -305,8 +317,8 @@ test: -p lindworm-world --lib physics::areas::tests::it_finds_exactly_the_areas_
 
 === areas-that-only-touch-do-not-count
 Areas that only touch do not count
-test: -p lindworm-world --lib physics::areas::tests::it_finds_exactly_the_areas_that_meet
-@ crates/lindworm-world/src/physics/areas.rs
+test: -p lindworm-world --lib physics::sweep::tests::finds_what_comparing_everything_finds
+@ crates/lindworm-world/src/physics/area.rs
 <<<
         self.low.x <= other.high.x
 ---

@@ -6,19 +6,20 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 #[cfg(not(target_family = "wasm"))]
 use winit::dpi::{LogicalSize, PhysicalSize, Size};
-use winit::event::{DeviceEvent, DeviceId, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 #[cfg(not(target_family = "wasm"))]
 use winit::window::Fullscreen;
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
-use lindworm_draw::{Atlas, Canvas};
+use lindworm_draw::{Atlas, Canvas, PictureTextures};
 
 #[cfg(target_os = "linux")]
 use crate::drops::Drops;
 use crate::fitting::Fitting;
 use crate::pace::{Pace, Steady};
 use crate::renderer::WindowRenderer;
+use crate::rest::{LOOK_EVERY, Rest};
 #[cfg(not(target_family = "wasm"))]
 use crate::waiting::wait_for;
 use crate::{Controls, FrameTimes};
@@ -54,8 +55,16 @@ pub trait Program: 'static {
     }
 
     /// Called once per screen refresh. `elapsed` is the time since the last call, in even
-    /// steps if those of the screen are. Returns what to draw, from back to front.
-    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer>;
+    /// steps if those of the screen are. Fills `layers` with what to draw, from back to front.
+    /// They held the last picture and may be filled again, so that a frame allocates only what
+    /// grows; they are empty the first time.
+    fn frame(
+        &mut self,
+        controls: &mut Controls,
+        screen: Screen,
+        elapsed: Duration,
+        layers: &mut Vec<Layer>,
+    );
 
     /// The letters of the program itself that the layers use, if any.
     fn atlas(&mut self) -> Option<&mut Atlas> {
@@ -63,13 +72,25 @@ pub trait Program: 'static {
     }
 
     /// The pictures that the layers use, if any.
-    fn pictures(&mut self) -> Option<&mut Atlas> {
+    fn pictures(&mut self) -> Option<&mut PictureTextures> {
+        None
+    }
+
+    /// The small pictures of parts of maps that the layers use, if any.
+    fn charts(&mut self) -> Option<&mut Atlas> {
         None
     }
 
     /// The letters of a game that the layers use, if any.
     fn signs(&mut self) -> Option<&mut Atlas> {
         None
+    }
+
+    /// Whether nothing happens now unless the user does something, or something outside of the
+    /// program. The window is then only drawn when the picture changes, and the program is
+    /// asked for one a few times a second. A game says no, and so does a tool that runs one.
+    fn may_rest(&self) -> bool {
+        false
     }
 
     /// Called when the user wants to close the window. A program can refuse, for
@@ -106,6 +127,7 @@ pub struct Screen {
 }
 
 /// A canvas and the part of the window it fills.
+#[derive(PartialEq)]
 pub struct Layer {
     /// Left, top, width and height in pixels.
     pub viewport: [f32; 4],
@@ -119,6 +141,7 @@ pub struct Layer {
 /// If the window or graphics card cannot be used. In a browser this returns at
 /// once, and later problems are thrown as exceptions.
 pub fn open_window<P: Program>(program: P) -> Result<(), String> {
+    crate::cores::use_real_cores();
     let event_loop = EventLoop::with_user_event()
         .build()
         .map_err(|error| format!("cannot open a window: {error}"))?;
@@ -138,10 +161,12 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         is_covered: false,
         last_frame: Instant::now(),
         has_shown: false,
+        layers: Vec::new(),
         steady: Steady::default(),
         refresh: None,
         looked_at_screen: None,
         pace: Pace::new(Instant::now()),
+        rest: Rest::default(),
         #[cfg(target_os = "linux")]
         drops: Drops::watch(event_loop.owned_display_handle()),
         #[cfg(not(target_family = "wasm"))]
@@ -179,11 +204,14 @@ struct App<P> {
     last_frame: Instant,
     /// The first picture takes long, because everything is made ready for it.
     has_shown: bool,
+    /// What to draw, kept from one frame to the next so that the program can fill it again.
+    layers: Vec<Layer>,
     steady: Steady,
     /// How long the screen shows a picture, if it says so.
     refresh: Option<Duration>,
     looked_at_screen: Option<Instant>,
     pace: Pace,
+    rest: Rest,
     #[cfg(target_os = "linux")]
     drops: Option<Drops>,
     #[cfg(not(target_family = "wasm"))]
@@ -214,7 +242,8 @@ impl<P: Program> App<P> {
         self.fitting.notice_escape(&mut self.controls, &*renderer.window);
         let fill = renderer.fill();
         self.controls.begin_frame(fill);
-        let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed);
+        self.controls.largest_picture = renderer.largest_picture();
+        self.program.frame(&mut self.controls, renderer.screen(), elapsed, &mut self.layers);
         renderer.window.set_cursor(self.controls.cursor);
         self.controls.end_frame(fill);
         self.give_mouse();
@@ -224,18 +253,36 @@ impl<P: Program> App<P> {
             renderer.window.set_title(&title);
             self.title = title;
         }
+        let mut is_new = false;
         if let Some(letters) = self.program.atlas() {
+            is_new |= letters.is_changed();
             renderer.load_letters(letters);
         }
         if let Some(pictures) = self.program.pictures() {
+            is_new |= pictures.is_changed();
             renderer.load_pictures(pictures);
         }
         if let Some(signs) = self.program.signs() {
+            is_new |= signs.is_changed();
             renderer.load_signs(signs);
         }
+        if let Some(charts) = self.program.charts() {
+            is_new |= charts.is_changed();
+            renderer.load_charts(charts);
+        }
+        // Whoever holds something down may wait for what comes of it.
+        let may_rest = self.program.may_rest() && !self.controls.is_holding();
+        if !self.rest.note(now, &self.layers, may_rest, is_new) {
+            return;
+        }
         let program = now.elapsed();
-        let drawn = renderer.draw(&layers, self.controls.wants_times);
+        // Without vsync, frames follow each other as fast as they can be made. A window that
+        // is not in front still waits for its screen, which never asks while it is hidden.
+        renderer.waits_for_screen = !self.controls.quality.is_unsynced || self.controls.is_away();
+        let drawn = renderer.draw(&self.layers, self.controls.wants_times);
+        let waiting = self.controls.times.waiting;
         self.controls.times = FrameTimes {
+            waiting,
             frame,
             refresh: self.refresh,
             program,
@@ -246,6 +293,9 @@ impl<P: Program> App<P> {
         renderer.set_quality(self.controls.quality);
         if let Some(size) = self.fitting.fit(&mut self.controls, &*renderer.window) {
             resize(renderer, &mut self.controls, size);
+        }
+        if self.rest.is_resting() {
+            return;
         }
         // The screen sets the pace of frames that it shows. Without one, they would
         // follow each other as fast as they can, and keep a processor core busy.
@@ -259,12 +309,14 @@ impl<P: Program> App<P> {
         // Rules run as often as time has passed, so they go on as before.
         #[cfg(not(target_family = "wasm"))]
         {
-            std::thread::sleep(self.pace.rest(Instant::now()));
+            let began = Instant::now();
+            std::thread::sleep(self.pace.rest(began));
             // What the player does while this waits for the screen still gets into the next
             // picture, and the time is measured after it.
             if drawn.is_some() && is_seen {
                 renderer.wait();
             }
+            self.controls.times.waiting = began.elapsed();
         }
         // Nobody could see or do anything before the first picture.
         if drawn.is_some() && !std::mem::replace(&mut self.has_shown, true) {
@@ -359,8 +411,23 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
         }
     }
 
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        let is_time = matches!(cause, StartCause::ResumeTimeReached { .. });
+        if let (true, true, Some(renderer)) = (is_time, self.rest.is_resting(), &self.renderer) {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            self.rest.look();
+            renderer.window.request_redraw();
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         self.controls.handle(&event);
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            if let (true, Some(renderer)) = (self.rest.is_resting(), &self.renderer) {
+                renderer.window.request_redraw();
+            }
+            self.rest.wake();
+        }
         match event {
             WindowEvent::CloseRequested if self.program.may_close() => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -375,6 +442,10 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
                 if self.controls.quit {
                     event_loop.exit();
                 }
+                event_loop.set_control_flow(match self.rest.is_resting() {
+                    true => ControlFlow::WaitUntil(Instant::now() + LOOK_EVERY),
+                    false => ControlFlow::Wait,
+                });
             }
             _ => {}
         }

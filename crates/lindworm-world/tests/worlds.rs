@@ -151,10 +151,13 @@ fn components_describe_themselves() {
     let mut write = |field, text| world.moth[moth].write(field, text, &world.objects);
     assert_eq!(write("mood", "Curious"), Ok(()));
     assert!(write("mood", "Angry").is_err());
-    assert_eq!(write("speed", "fast"), Err("`fast` is not a number from -32768 to 32767".into()));
+    assert_eq!(
+        write("speed", "fast"),
+        Err("`fast` is not a number from -2147483648 to 2147483647".into())
+    );
     assert!(write("seen", "[]").is_err(), "hidden fields belong to the rules");
-    let far = world.place[moth].write("position", "40000 0", &world.objects);
-    assert_eq!(far, Err("`40000 0` is not two numbers from -32768 to 32767".into()));
+    let far = world.place[moth].write("position", "3000000000 0", &world.objects);
+    assert_eq!(far, Err("`3000000000 0` is not two numbers from -2147483648 to 2147483647".into()));
 }
 
 #[test]
@@ -621,4 +624,12 @@ fn a_circle_that_rules_make_of_parents_ends() {
     }
     // As many steps as there are objects.
     assert_eq!(world.objects.parents(c).collect::<Vec<_>>(), [a, b, a]);
+}
+
+#[test]
+fn a_picture_can_say_that_it_is_sharp_when_small() {
+    let text = "lindworm-scene 1\n\npicture far.png\n  sharp_when_small true\n";
+    let scene = Scene::parse(text).unwrap();
+    assert!(scene.sheets[0].sharp_when_small);
+    assert_eq!(scene.write(), text);
 }

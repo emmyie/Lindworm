@@ -5,9 +5,11 @@ use core::fmt;
 
 use lindworm_sim::{EntityId, Fx, Vec2, hash_fields};
 
+use crate::interface::Area;
 use crate::particles::{Emitting, Left, Spot};
+use crate::timer::ticks_of;
 use crate::tween::tint;
-use crate::{Color, Component, Place, TICKS_PER_SECOND, fx};
+use crate::{Color, Component, Place, fx};
 
 /// Draws a ribbon along the way that the object came. It gets narrower and fades towards its
 /// end, and stays for as long as it would have if the object is removed.
@@ -95,8 +97,7 @@ impl Trail {
     }
 
     fn life(&self) -> u32 {
-        let ticks = i64::from(self.life.max(Fx::ZERO).raw()) * i64::from(TICKS_PER_SECOND);
-        (ticks / i64::from(Fx::ONE.raw())) as u32
+        ticks_of(self.life)
     }
 
     /// Goes on by one tick. Nothing if the object is gone.
@@ -123,15 +124,21 @@ impl Trail {
     pub(crate) fn ribbon(&self, around: &Place) -> Ribbon {
         let life = i64::from(self.life().max(1));
         let bends = self.way.knots.iter().map(|knot| {
-            let part = Fx::from_raw(
-                (i64::from(self.way.time - knot.born) * i64::from(Fx::ONE.raw()) / life) as i32,
-            );
+            let part = Fx::from_raw(i64::from(self.way.time - knot.born) * Fx::ONE.raw() / life);
             let end = self.end_width.saturating_sub(self.width).saturating_mul(part);
             let width = self.width.saturating_add(end).max(Fx::ZERO).saturating_mul(knot.scale);
             let (number, starts, half) = (knot.born, knot.starts, width * fx!(0.5));
             Bend { number, at: around.point(knot.at), half, part, starts }
         });
         Ribbon { bends: bends.collect(), end_color: self.end_color, is_trail: true }
+    }
+
+    /// A box around all of it. `around` is as in [`Trail::ribbon`].
+    pub(crate) fn area(&self, around: &Place) -> Option<Area> {
+        let knots = self.way.knots.iter();
+        let scale = knots.clone().map(|knot| knot.scale).max()?;
+        let width = self.width.max(self.end_width).max(Fx::ZERO).saturating_mul(scale);
+        Some(Area::around(knots.map(|knot| around.point(knot.at)))?.wider(width))
     }
 
     pub(crate) fn owner(&self) -> Option<EntityId> {
@@ -165,7 +172,7 @@ pub(crate) fn follow_all(world: &mut Emitting) {
 /// Runs right before objects are removed. Their trails stay until they have faded.
 pub(crate) fn let_trails_loose(world: &mut Emitting) {
     let is_leaving = world.objects.leaving();
-    for (id, trail) in world.trail.iter().filter(|(id, _)| is_leaving(*id)) {
+    for (id, trail) in world.trail.iter_all().filter(|(id, _)| is_leaving(*id)) {
         let (spot, _) = Spot::of(id, world.objects, world.place, world.overlay);
         let is_seen = !trail.is_gone() && !spot.is_in_overlay();
         let Some(order) = world.order_around(id).filter(|_| is_seen) else { continue };

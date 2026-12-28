@@ -1,0 +1,36 @@
+lindworm-table 1
+
+row scouts
+  haste 0.33
+
+row pack
+  chasers 10
+  haste 0.67
+
+row crowd
+  chasers 14
+  haste 1
+
+row hunters
+  chasers 10
+  haste 0.83
+
+row herd
+  chasers 16
+  haste 1.17
+
+row stampede
+  chasers 22
+  haste 1.5
+
+row veterans
+  chasers 14
+  haste 1.33
+
+row horde
+  chasers 21
+  haste 1.67
+
+row flood
+  chasers 28
+  haste 2

@@ -54,6 +54,7 @@ pub struct PushButton {
     /// looks chosen.
     pub page: Option<EntityId>,
     /// The action that gets another key.
+    #[name]
     pub action: String,
     /// The text that shows which key it is now.
     pub value_text: Option<EntityId>,
@@ -116,6 +117,9 @@ pub enum Sets {
     LowLatency,
     /// The FPS cap while another window is in front.
     BackgroundFpsCap,
+    /// The language of all texts. A picker offers every language that the game has, without
+    /// choices of its own.
+    Language,
 }
 
 /// A number that the player can change with the mouse, with left and right.
@@ -134,6 +138,7 @@ pub struct Slider {
     pub step: Fx,
     pub sets: Sets,
     /// Which volume or setting of the game it is.
+    #[name]
     pub name: String,
     /// The object with the bar. The mouse drags along it.
     pub bar: Option<EntityId>,
@@ -172,9 +177,11 @@ pub struct Picker {
     pub picked: i32,
     pub sets: Sets,
     /// Which volume or setting of the game it is.
+    #[name]
     pub name: String,
     /// The number that each choice stands for in a setting, with commas between them.
     /// Without any, they are 0, 1, 2 and so on.
+    #[name]
     pub numbers: String,
     /// The text that shows the choice.
     pub value_text: Option<EntityId>,
@@ -249,14 +256,14 @@ impl Slider {
         if way <= 0 {
             return Fx::ZERO;
         }
-        let part = (value - least).clamp(0, way) * i64::from(Fx::ONE.raw()) / way;
-        i32::try_from(part).map_or(Fx::ONE, Fx::from_raw)
+        // At most 1.
+        Fx::from_raw(share((value - least).clamp(0, way), Fx::ONE.raw(), way))
     }
 
     /// A value, the lowest one and the way from there to the highest one, which can be too
     /// long for `Fx`.
     fn raw_way(&self, value: Fx) -> [i64; 3] {
-        let [value, least, most] = [value, self.least, self.most].map(|it| i64::from(it.raw()));
+        let [value, least, most] = [value, self.least, self.most].map(Fx::raw);
         [value, least, most - least]
     }
 
@@ -267,8 +274,8 @@ impl Slider {
 
     pub(super) fn go_to_part(&mut self, part: Fx) {
         let [_, least, way] = self.raw_way(self.value);
-        let wanted = least + way.max(0) * i64::from(part.raw()) / i64::from(Fx::ONE.raw());
-        self.set(i32::try_from(wanted).map_or(self.most, Fx::from_raw));
+        let wanted = least.saturating_add(share(way.max(0), part.raw(), Fx::ONE.raw()));
+        self.set(Fx::saturating_from_raw(wanted));
     }
 
     /// The closest step to a value, or the highest value if that is closer.
@@ -279,9 +286,9 @@ impl Slider {
         }
         let wanted = wanted.clamp(self.least, self.most);
         // A long slider has more steps than `Fx` can count.
-        let ([near, least, _], one_step) = (self.raw_way(wanted), i64::from(step.raw()));
+        let ([near, least, _], one_step) = (self.raw_way(wanted), step.raw());
         let steps = (near - least + one_step / 2) / one_step;
-        let value = i32::try_from(least + steps * one_step).map_or(self.most, Fx::from_raw);
+        let value = Fx::saturating_from_raw(least + steps * one_step);
         // 0.1 cannot be written exactly, and after eleven steps that would make 1.10006.
         let is_short = [step, self.least].iter().all(|it| to_thousandths(*it) == *it);
         let value = if is_short { to_thousandths(value) } else { value };
@@ -293,17 +300,24 @@ impl Slider {
 
 /// The closest number with three decimals, rounded as [`Fx::parse`] does it.
 fn to_thousandths(value: Fx) -> Fx {
-    let one = i64::from(Fx::ONE.raw());
-    let raw = i64::from(value.raw());
+    let one = Fx::ONE.raw();
+    let raw = value.raw();
     let thousandths = (raw.abs() * 1000 + one / 2) / one;
     let near = (thousandths * one + 999) / 1000 * raw.signum();
-    i32::try_from(near).map_or(value, Fx::from_raw)
+    Fx::saturating_from_raw(near)
+}
+
+/// `value * part / whole`, also if the product does not fit into 64 bits.
+fn share(value: i64, part: i64, whole: i64) -> i64 {
+    let share = i128::from(value) * i128::from(part) / i128::from(whole);
+    share.clamp(i64::MIN.into(), i64::MAX.into()) as i64
 }
 
 /// A line that the player can write, such as a name. Enter or a click begins and ends it,
 /// and Escape gives it up. Meanwhile, rules notice no keys.
 #[derive(Component, Debug)]
 pub struct Entry {
+    #[name]
     pub text: String,
     /// What it shows as long as nothing is written.
     pub empty: String,

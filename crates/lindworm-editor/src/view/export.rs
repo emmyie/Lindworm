@@ -1,4 +1,4 @@
-use lindworm_ui::{Button, Icon, Rect, Style, Ui};
+use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
 
 use super::dialogs::{buttons, dialog};
 use crate::actions::open_elsewhere;
@@ -13,6 +13,7 @@ const LINE: f32 = 17.0;
 const MOST_LINES: usize = 6;
 const ABOUT: &str = "Makes a game that runs without the editor. \
      Exporting for another system downloads some parts of Rust the first time.";
+const DEVELOPMENT: &str = "For development: F3 shows how long the game takes. Not for players.";
 
 enum Wish {
     Export(Platform),
@@ -25,10 +26,12 @@ enum Wish {
 /// Asks what to export for, and shows how it goes. Returns whether it stays open.
 pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> bool {
     let about = ui.wrap(ABOUT, Style::Body, WIDTH - 40.0);
-    let mut height = 40.0 + about.len() as f32 * 19.0 + 12.0 + 46.0 + 32.0;
+    let mut height = 40.0 + about.len() as f32 * 19.0 + 12.0 + 36.0 + 46.0 + 32.0;
     let mut rows = Vec::new();
+    let development = workspace.exporter.development;
     for platform in Platform::all() {
-        let problem = workspace.exporter.problem(*platform).unwrap_or_default().to_owned();
+        let problem =
+            workspace.exporter.problem(*platform, development).unwrap_or_default().to_owned();
         let mut lines = ui.wrap(&problem, Style::Small, WIDTH - 40.0 - 66.0);
         lines.truncate(MOST_LINES);
         let more = if lines.is_empty() { 0.0 } else { lines.len() as f32 * LINE + 10.0 };
@@ -41,6 +44,13 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> bool {
             ui.text(area.cut_top(19.0), line, Style::Body, ui.theme.muted);
         }
         area.cut_top(12.0);
+        let mut choice = area.cut_top(28.0);
+        let switch = choice.cut_right(36.0);
+        ui.text(choice, DEVELOPMENT, Style::Small, ui.theme.text);
+        let exporter = &mut workspace.exporter;
+        exporter.development ^=
+            ui.switch(Id::new("development export"), switch, exporter.development);
+        area.cut_top(8.0);
         for (platform, problem, lines, more) in &rows {
             let row = area.cut_top(ROW);
             ui.fill(Rect { height: 1.0, ..row }, ui.theme.raised);
@@ -117,7 +127,7 @@ fn show_platform(
         (format!("{step}, {} s", time.as_secs()), ui.theme.warning)
     } else if exporter.is_waiting(platform) {
         ("Waiting".to_owned(), ui.theme.warning)
-    } else if exporter.problem(platform).is_some() {
+    } else if exporter.problem(platform, exporter.development).is_some() {
         ("It did not work:".to_owned(), ui.theme.bad)
     } else if let Some((_, time)) = exported {
         (format!("Exported {}", time_since(time)), ui.theme.good)

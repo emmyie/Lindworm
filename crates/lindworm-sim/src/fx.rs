@@ -2,9 +2,9 @@ use core::fmt;
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 use core::str::FromStr;
 
-/// A fixed-point number: 32 bits, 16 of them after the point.
+/// A fixed-point number with 16 bits after the point.
 ///
-/// Covers about -32,768 to 32,768 in steps of 1/65,536, and gives the same
+/// Covers about -2,147,483,648 to 2,147,483,648 in steps of 1/65,536, and gives the same
 /// results on every platform.
 ///
 /// # Panics
@@ -15,22 +15,22 @@ use core::str::FromStr;
 /// The `saturating_` methods stop at the ends instead. They are for places
 /// that must go on with any numbers, such as drawing.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub struct Fx(i32);
+pub struct Fx(i64);
+
+/// The first number that is too large, in units of 1/65,536. The 16 bits above it stay free, so
+/// that a number still fits after it was moved by 16 bits, for a division or for the finer
+/// numbers of the physics.
+const END: i64 = 1 << 47;
 
 impl Fx {
     pub const ZERO: Fx = Fx(0);
     pub const ONE: Fx = Fx(1 << 16);
-    pub const MIN: Fx = Fx(i32::MIN);
-    pub const MAX: Fx = Fx(i32::MAX);
+    pub const MIN: Fx = Fx(-END);
+    pub const MAX: Fx = Fx(END - 1);
 
-    /// Converts a whole number.
-    ///
-    /// # Panics
-    ///
-    /// If `value` is outside -32,768 to 32,767.
-    #[track_caller]
+    /// Converts a whole number. All of them fit.
     pub const fn int(value: i32) -> Fx {
-        Fx::ratio(value, 1)
+        Fx((value as i64) << 16)
     }
 
     /// `numerator / denominator`, rounded toward zero.
@@ -46,28 +46,42 @@ impl Fx {
     ///
     /// # Panics
     ///
-    /// If the result does not fit, or if `denominator` is 0.
+    /// If `denominator` is 0, or for `i32::MIN / -1`, which is too large by one step.
     #[track_caller]
     pub const fn ratio(numerator: i32, denominator: i32) -> Fx {
         let raw = ((numerator as i64) << 16) / denominator as i64;
-        if raw < i32::MIN as i64 || raw > i32::MAX as i64 {
-            panic!("this number does not fit in Fx, which covers -32768 to 32768");
+        if raw >= END {
+            panic!("this number does not fit in Fx, which ends before 2147483648");
         }
-        Fx(raw as i32)
+        Fx(raw)
     }
 
     /// The value in units of 1/65,536.
-    pub const fn raw(self) -> i32 {
+    pub const fn raw(self) -> i64 {
         self.0
     }
 
-    pub const fn from_raw(raw: i32) -> Fx {
+    /// The reverse of [`Fx::raw`].
+    ///
+    /// # Panics
+    ///
+    /// If it is outside of [`Fx::MIN`] to [`Fx::MAX`].
+    #[track_caller]
+    pub const fn from_raw(raw: i64) -> Fx {
+        if raw < -END || raw >= END {
+            panic!("these units of 1/65536 do not fit in Fx");
+        }
         Fx(raw)
     }
 
     #[track_caller]
     pub fn abs(self) -> Fx {
         if self.0 < 0 { -self } else { self }
+    }
+
+    /// The reverse of [`Fx::raw`], stopping at the ends as [`Fx::saturating_add`] does.
+    pub fn saturating_from_raw(raw: i64) -> Fx {
+        saturate(raw)
     }
 
     /// `self + other`, stopping at [`Fx::MAX`] and `-Fx::MAX`.
@@ -98,19 +112,29 @@ impl Fx {
         saturate(self.quotient(other))
     }
 
-    // The results in units of 1/65,536, before they are fitted into 32 bits.
+    // The results in units of 1/65,536, before it is known whether they fit.
 
     fn sum(self, other: Fx) -> i64 {
-        i64::from(self.0) + i64::from(other.0)
+        self.0 + other.0
     }
 
     fn difference(self, other: Fx) -> i64 {
-        i64::from(self.0) - i64::from(other.0)
+        self.0 - other.0
     }
 
-    /// Rounds to nearest, with ties toward positive infinity.
+    /// Rounds to nearest, with ties toward positive infinity. What is far too large stops at
+    /// the ends of 64 bits.
     fn product(self, other: Fx) -> i64 {
-        (i64::from(self.0) * i64::from(other.0) + (1 << 15)) >> 16
+        const HALF: i64 = 1 << 15;
+        // Almost all products fit, and 128 bits take longer, above all in a browser.
+        let small = self.0.checked_mul(other.0).and_then(|product| product.checked_add(HALF));
+        small.map_or_else(|| self.wide_product(other), |product| product >> 16)
+    }
+
+    #[cold]
+    fn wide_product(self, other: Fx) -> i64 {
+        let product = (i128::from(self.0) * i128::from(other.0) + (1 << 15)) >> 16;
+        product.clamp(i64::MIN.into(), i64::MAX.into()) as i64
     }
 
     /// Rounds toward zero.
@@ -119,25 +143,25 @@ impl Fx {
         if other.0 == 0 {
             panic!("Fx division by zero. Check the divisor before dividing.");
         }
-        (i64::from(self.0) << 16) / i64::from(other.0)
+        // Only the lowest number by minus one step is too large for 64 bits.
+        (self.0 << 16).checked_div(other.0).unwrap_or(i64::MAX)
     }
 }
 
 fn saturate(raw: i64) -> Fx {
-    let most = i64::from(i32::MAX);
-    Fx(raw.clamp(-most, most) as i32)
+    Fx(raw.clamp(1 - END, END - 1))
 }
 
-/// Fits a 64-bit intermediate result back into 32 bits.
+/// Makes sure that a result fits.
 #[track_caller]
 pub(crate) fn narrow(raw: i64, operation: &str) -> Fx {
-    match i32::try_from(raw) {
-        Ok(raw) => Fx(raw),
-        Err(_) => panic!(
-            "Fx overflow in {operation}: the result is outside -32768 to 32768. \
-             Clamp the inputs, or measure the world in larger units."
-        ),
+    if !(-END..END).contains(&raw) {
+        panic!(
+            "Fx overflow in {operation}: the result is outside -2147483648 to 2147483648. \
+             Look for a number that grows in every tick, or clamp the inputs."
+        );
     }
+    Fx(raw)
 }
 
 impl Add for Fx {
@@ -178,7 +202,7 @@ impl Neg for Fx {
     type Output = Fx;
     #[track_caller]
     fn neg(self) -> Fx {
-        narrow(-i64::from(self.0), "negation")
+        narrow(-self.0, "negation")
     }
 }
 
@@ -208,7 +232,7 @@ impl Fx {
             whole = whole * 10 + (bytes[at] - b'0') as i64;
             whole_digits += 1;
             // Far outside the range, and close to more than `whole` can hold.
-            if whole > 1_000_000 {
+            if whole > 1_000_000_000_000 {
                 return None;
             }
             at += 1;
@@ -233,15 +257,23 @@ impl Fx {
         // Printing rounds down, so reading rounds up.
         let raw = (whole << 16) + ((fraction << 16) + 99_999) / 100_000;
         let raw = if negative { -raw } else { raw };
-        if raw < i32::MIN as i64 || raw > i32::MAX as i64 {
+        if raw < -END || raw >= END {
             return None;
         }
-        Some(Fx(raw as i32))
+        Some(Fx(raw))
     }
 
     /// Rounds toward negative infinity.
     pub const fn floor(self) -> i32 {
-        self.0 >> 16
+        (self.0 >> 16) as i32
+    }
+
+    /// Rounds to the nearest whole number, and halves away from zero.
+    pub const fn round(self) -> i32 {
+        let up = (self.0.abs() + (1 << 15)) >> 16;
+        let whole = if self.0 < 0 { -up } else { up };
+        // The largest numbers round up to one more than fits.
+        if whole > i32::MAX as i64 { i32::MAX } else { whole as i32 }
     }
 }
 
@@ -266,7 +298,7 @@ macro_rules! fx {
         const {
             match $crate::Fx::parse($text) {
                 Some(value) => value,
-                None => panic!("fx! needs a number from -32768 to 32767, such as 4.5"),
+                None => panic!("fx! needs a number such as 4.5, from -2147483648 to 2147483647"),
             }
         }
     };
@@ -276,7 +308,7 @@ impl fmt::Display for Fx {
     /// Decimal with five digits, computed without floats.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sign = if self.0 < 0 { "-" } else { "" };
-        let raw = u64::from(self.0.unsigned_abs());
+        let raw = self.0.unsigned_abs();
         let fraction = ((raw & 0xFFFF) * 100_000) >> 16;
         write!(f, "{sign}{}.{fraction:05}", raw >> 16)
     }
@@ -331,13 +363,54 @@ mod tests {
     #[test]
     fn printing() {
         assert_eq!(Fx::ratio(-5, 4).to_string(), "-1.25000");
-        assert_eq!(Fx::MIN.to_string(), "-32768.00000");
+        assert_eq!(Fx::MIN.to_string(), "-2147483648.00000");
+        assert_eq!(Fx::MAX.to_string(), "2147483647.99998");
+    }
+
+    #[test]
+    fn every_whole_number_fits() {
+        assert_eq!(Fx::int(i32::MIN), Fx::MIN);
+        assert_eq!(Fx::int(i32::MAX).floor(), i32::MAX);
+        assert_eq!((Fx::MIN.floor(), Fx::MAX.floor()), (i32::MIN, i32::MAX));
+    }
+
+    #[test]
+    fn halves_are_rounded_away_from_zero() {
+        let all = [fx!(2.5), fx!(2.25), fx!(-2.5), fx!(-2.25), fx!(-0.75), Fx::ZERO];
+        assert_eq!(all.map(Fx::round), [3, 2, -3, -2, -1, 0]);
+        assert_eq!((Fx::MIN.round(), Fx::MAX.round()), (i32::MIN, i32::MAX));
     }
 
     #[test]
     #[should_panic(expected = "does not fit in Fx")]
-    fn a_whole_number_that_is_too_large_panics() {
-        let _ = Fx::int(32_768);
+    fn a_ratio_that_is_too_large_panics() {
+        let _ = Fx::ratio(i32::MIN, -1);
+    }
+
+    #[test]
+    #[should_panic(expected = "do not fit in Fx")]
+    fn units_that_are_too_many_panic() {
+        let _ = Fx::from_raw(Fx::MAX.raw() + 1);
+    }
+
+    /// The quick way and the one with 128 bits meet where products stop to fit into 64 bits.
+    #[test]
+    fn large_products_are_as_exact_as_small_ones() {
+        let mut random = crate::Rng::new(2, 0);
+        let mut wide = 0;
+        for _ in 0..100_000 {
+            let mut number = || {
+                let raw = i64::from(random.next_u32()) << 16 | i64::from(random.next_u32() >> 16);
+                Fx::from_raw((raw - Fx::MAX.raw()) >> random.below(47))
+            };
+            let (a, b) = (number(), number());
+            let exact = (i128::from(a.0) * i128::from(b.0) + (1 << 15)) >> 16;
+            let kept = exact.clamp((1 - END).into(), (END - 1).into());
+            assert_eq!(i128::from(a.saturating_mul(b).0), kept, "{a} * {b}");
+            wide += u32::from(a.0.checked_mul(b.0).is_none());
+        }
+        // Enough of both.
+        assert!((10_000..90_000).contains(&wide), "{wide}");
     }
 
     #[test]
@@ -349,7 +422,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "Fx overflow in multiplication")]
     fn multiplication_overflow_panics() {
-        let _ = Fx::int(200) * Fx::int(200);
+        let _ = Fx::int(50_000) * Fx::int(50_000);
     }
 
     #[test]
@@ -375,6 +448,8 @@ mod tests {
         assert_eq!(Fx::MIN.saturating_mul(Fx::MIN), Fx::MAX);
         assert_eq!(Fx::MAX.saturating_mul(-two), -Fx::MAX);
         assert_eq!(Fx::MIN.saturating_div(-Fx::ONE), Fx::MAX);
+        assert_eq!(Fx::MIN.saturating_div(-STEP), Fx::MAX);
+        assert_eq!(Fx::saturating_from_raw(i64::MIN), -Fx::MAX);
         assert_eq!(Fx::MAX.saturating_div(-STEP), -Fx::MAX);
     }
 
@@ -386,15 +461,16 @@ mod tests {
 
     #[test]
     fn saturating_methods_match_the_operators_in_range() {
-        let in_range = |raw: i64| raw.unsigned_abs() <= u64::from(i32::MAX.unsigned_abs());
+        let in_range = |raw: i64| raw.unsigned_abs() < END.unsigned_abs();
         let mut random = crate::Rng::new(1, 0);
         // How often each operation was compared.
         let mut compared = [0; 4];
         for _ in 0..100_000 {
             // Numbers of every size, so that many results fit.
             let mut number = || {
-                let shift = random.below(32);
-                Fx::from_raw(random.next_u32().cast_signed() >> shift)
+                let shift = random.below(47);
+                let raw = i64::from(random.next_u32()) << 16 | i64::from(random.next_u32() >> 16);
+                Fx::from_raw((raw - Fx::MAX.raw()) >> shift)
             };
             let (a, b) = (number(), number());
             if in_range(a.sum(b)) {
@@ -419,13 +495,13 @@ mod tests {
 
     #[test]
     fn printed_numbers_read_back_exactly() {
-        for raw in (-70_000..70_000).chain([i32::MIN, i32::MAX]) {
+        for raw in (-70_000..70_000).chain([-END, END - 1]) {
             let value = Fx::from_raw(raw);
             assert_eq!(Fx::parse(&value.to_string()), Some(value));
         }
         assert_eq!(Fx::parse("2.5"), Some(Fx::ratio(5, 2)));
         assert_eq!(Fx::parse("-3"), Some(Fx::int(-3)));
-        for text in ["", "-", "1.", ".5", "1,5", "1e3", "+1", "40000"] {
+        for text in ["", "-", "1.", ".5", "1,5", "1e3", "+1", "2147483648"] {
             assert_eq!(Fx::parse(text), None, "{text}");
         }
     }

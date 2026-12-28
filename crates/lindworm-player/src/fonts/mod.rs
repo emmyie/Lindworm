@@ -2,6 +2,7 @@
 
 mod face;
 mod field;
+mod kept;
 mod layout;
 #[cfg(test)]
 mod tests;
@@ -11,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use foldhash::fast::FixedState;
 use lindworm_draw::{Atlas, Canvas, Color, SIGN_REACH, Shape, Spot};
 use lindworm_link::{Drawn, DrawnLook, Scenery, Words};
 use swash::scale::ScaleContext;
@@ -18,14 +20,16 @@ use swash::shape::ShapeContext;
 
 use crate::Pictures;
 use face::Face;
+use kept::{Asked, Layouts};
 use layout::{Layout, Placed, Sign, Sources};
 
 const PIXEL: &[u8] = include_bytes!("../../fonts/Pixel.ttf");
 const SMOOTH: &[u8] = include_bytes!("../../fonts/Smooth.ttf");
 
 const FIRST_SIZE: u32 = 512;
-/// Nearly every graphics card can hold this much.
-const LARGEST_SIZE: u32 = 4096;
+/// Nearly every graphics card can hold this much. Where [`Fonts::allow`] says more, the
+/// letters may take more.
+const USUAL_LARGEST: u32 = 4096;
 /// The widest outline of a font made of squares, in squares.
 const MOST_GROWTH: f32 = 8.0;
 
@@ -48,14 +52,18 @@ pub struct Fonts {
     count: u32,
     /// Letters are drawn when a text needs them for the first time.
     letters: RefCell<Letters>,
+    layouts: Layouts,
 }
 
 /// All letters that were needed so far.
 struct Letters {
     atlas: Atlas,
-    known: HashMap<Look, Option<Drawing>>,
+    /// Looked at for every letter of every text in every frame, so it is hashed fast.
+    known: HashMap<Look, Option<Drawing>, FixedState>,
     /// The atlas cannot give space back. When it was full, the next frame starts over.
     is_full: bool,
+    /// How far the atlas grows.
+    largest: u32,
     shaping: ShapeContext,
     scaling: ScaleContext,
 }
@@ -101,11 +109,13 @@ impl Default for Fonts {
             count: 3,
             letters: RefCell::new(Letters {
                 atlas: Atlas::new(FIRST_SIZE, 1),
-                known: HashMap::new(),
+                known: HashMap::default(),
                 is_full: false,
+                largest: USUAL_LARGEST,
                 shaping,
                 scaling,
             }),
+            layouts: Layouts::default(),
         }
     }
 }
@@ -122,20 +132,32 @@ impl Fonts {
         let face = Face::read(self.count, Cow::Owned(file.to_vec()), scaling)?;
         self.count += 1;
         self.files.insert(name.to_owned(), Rc::new(face));
+        self.layouts.clear();
         Ok(())
     }
 
     pub fn remove(&mut self, name: &str) {
         self.files.remove(name);
+        self.layouts.clear();
+    }
+
+    /// Lets the letters take as much as a graphics card holds, which is `size` pixels along
+    /// a side. 0 if nobody knows.
+    pub fn allow(&mut self, size: u32) {
+        if size != 0 {
+            self.letters.get_mut().largest = size;
+        }
     }
 
     /// Call this before the shapes of a frame are made. It makes space if the letters did
     /// not all fit in the last one. That cannot happen later in a frame: shapes point to
     /// places in the atlas. Letters that find no place are left out until the next frame.
+    /// Texts that the last frame did not have are forgotten.
     pub fn begin_frame(&mut self) {
+        self.layouts.begin_frame();
         let letters = self.letters.get_mut();
         if std::mem::take(&mut letters.is_full) {
-            letters.atlas = Atlas::new(LARGEST_SIZE, 1);
+            letters.atlas = Atlas::new(letters.atlas.size(), 1);
             letters.known.clear();
         }
     }
@@ -157,16 +179,27 @@ impl Fonts {
         if face.is_smooth() {
             others.reverse();
         }
-        let others = others.into_iter().filter(|other| !Rc::ptr_eq(face, other));
+        let others = others.into_iter().chain(self.files.values());
+        let others = others.filter(|other| !Rc::ptr_eq(face, other));
         [face].into_iter().chain(others).cloned().collect()
     }
 
-    fn layout(&self, item: &Drawn, words: &Words, pictures: &Pictures) -> Layout {
+    /// Where the letters of an item are. With `keep`, the next frame finds them again.
+    fn layout(&self, item: &Drawn, words: &Words, pictures: &Pictures, keep: bool) -> Rc<Layout> {
         let size = item.half[1] * 2.0;
         let width = item.half[0] * 2.0;
         let width = (width > 0.0 && size > 0.0).then_some(width / size);
+        let asked = Asked::new(words, width, pictures);
+        if let Some(layout) = self.layouts.find(&asked) {
+            return layout;
+        }
         let sources = Sources { faces: self.faces(&words.font), pictures };
-        Layout::new(words, width, &sources, &mut self.letters.borrow_mut().shaping)
+        let shaping = &mut self.letters.borrow_mut().shaping;
+        let layout = Rc::new(Layout::new(words, width, &sources, shaping));
+        if keep {
+            self.layouts.keep(&asked, layout.clone());
+        }
+        layout
     }
 
     /// Why a file cannot be used as a font.
@@ -184,7 +217,8 @@ impl Fonts {
         self.faces(name).first().filter(|face| !face.is_smooth()).map(|face| face.capital)
     }
 
-    /// Finds out how large all texts are. One that has a width is as wide as that.
+    /// Finds out how large all texts are. One that has a width is as wide as that. This can
+    /// also be done without any frames, so nothing is kept for the next one.
     pub fn measure(&self, scenery: &mut Scenery, pictures: &Pictures) {
         for item in &mut scenery.items {
             let DrawnLook::Text(words) = &item.look else { continue };
@@ -197,7 +231,7 @@ impl Fonts {
 
     fn area(&self, item: &Drawn, words: &Words, pictures: &Pictures) -> [[f32; 2]; 2] {
         let [left, bottom, right, top] =
-            self.layout(item, words, pictures).bounds.map(|side| side * item.half[1]);
+            self.layout(item, words, pictures, false).bounds.map(|side| side * item.half[1]);
         // `half` is half of a letter, so that the sides are halves now.
         [placed(item, [left + right, bottom + top]), [right - left, top - bottom]]
     }
@@ -212,9 +246,8 @@ impl Fonts {
         if item.half[1] <= 0.0 {
             return;
         }
-        let layout = self.layout(item, words, pictures);
+        let layout = self.layout(item, words, pictures, true);
         let is_shown = |sign: &&Placed| words.shown.is_none_or(|shown| sign.number < shown);
-        let signs: Vec<&Placed> = layout.signs.iter().filter(is_shown).collect();
         let letters = &mut self.letters.borrow_mut();
         for coat in [Coat::Shadow, Coat::Outline, Coat::Letters] {
             let is_there = match coat {
@@ -222,8 +255,12 @@ impl Fonts {
                 Coat::Outline => words.outline > 0.0,
                 Coat::Letters => true,
             };
-            for sign in signs.iter().filter(|_| is_there) {
-                let brush = Brush { item, words, coat };
+            if !is_there {
+                continue;
+            }
+            for sign in layout.signs.iter().filter(is_shown) {
+                let size = item.half[1] * 2.0 * layout.shrunk;
+                let brush = Brush { item, words, coat, size };
                 let shape = brush.shape(sign, letters, pictures);
                 // What lies around the letters is there to be darker than them.
                 let glow = if coat == Coat::Letters { item.glow } else { 0.0 };
@@ -249,6 +286,8 @@ struct Brush<'a> {
     item: &'a Drawn,
     words: &'a Words,
     coat: Coat,
+    /// The height of a capital letter.
+    size: f32,
 }
 
 impl Brush<'_> {
@@ -264,8 +303,7 @@ impl Brush<'_> {
 
     /// The shape for a letter or picture, seen from the place of a text that is not turned.
     fn shape(self, sign: &Placed, letters: &mut Letters, pictures: &Pictures) -> Option<Shape> {
-        let Brush { item, words, coat } = self;
-        let size = item.half[1] * 2.0;
+        let Brush { item, words, coat, size } = self;
         let shift = if coat == Coat::Shadow { words.shadow } else { [0.0; 2] };
         let start = [0, 1].map(|axis| sign.at[axis] * size + shift[axis]);
         let color = self.color(sign);
@@ -344,7 +382,7 @@ impl Letters {
             if spot.is_some() {
                 return spot;
             }
-            if self.atlas.size() >= LARGEST_SIZE {
+            if self.atlas.size() >= self.largest {
                 self.is_full = true;
                 return None;
             }

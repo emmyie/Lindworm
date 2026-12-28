@@ -3,12 +3,15 @@
 //!
 //! Nobody has to say how fast they are. It follows from where they were in the last tick.
 
-use alloc::sync::Arc;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Angle, EntityId, Fx, StateHash, StateHasher, Vec2, fx, hash_fields};
+use lindworm_sim::{
+    Angle, Changes, EntityId, Fx, StateHash, StateHasher, Table, Vec2, Watch, fx, hash_fields,
+};
 
 use super::fine::{Fine, Fine2};
+use super::list::Marks;
 use super::solver::Mover;
 use crate::blocks::distance;
 use crate::rebuild::Rebuild;
@@ -24,15 +27,13 @@ const MOST_TURNED: u16 = 1 << 13;
 /// Where everything solid without a body was in the last physics.
 #[derive(Clone, Default)]
 pub struct Driven {
-    /// In the order of the objects. Copies share it, because in most levels nothing changes.
-    seen: Arc<Vec<Seen>>,
-    /// What came from another place in the last tick, in the same order.
+    seen: Table<Seen>,
+    /// What came from another place in the last tick, in the order of the objects.
     moving: Vec<Drive>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 struct Seen {
-    object: EntityId,
     position: Vec2,
     angle: Angle,
 }
@@ -60,37 +61,54 @@ impl StateHash for Driven {
 impl Rebuild for Driven {
     fn rebuilt(&self) -> Driven {
         let Driven { seen, moving } = self;
-        Driven { seen: Arc::new(seen.to_vec()), moving: moving.clone() }
+        Driven { seen: seen.without_shortcuts(), moving: moving.clone() }
     }
 }
 
 impl Driven {
-    /// The same a tick later, when everything solid without a body is at these places.
-    pub fn next<'a>(&self, places: impl Iterator<Item = (EntityId, &'a Place)>) -> Driven {
-        let seen = places.map(|(object, place)| {
-            let Place { position, angle, .. } = *place;
-            Seen { object, position, angle }
-        });
-        let mut seen: Vec<Seen> = seen.collect();
-        seen.sort_by_key(|seen| seen.object);
-        // A map can also have a collider.
-        seen.dedup_by_key(|seen| seen.object);
-        if *self.seen == seen {
-            return Driven { seen: self.seen.clone(), moving: Vec::new() };
+    /// Finds out what moved since the last tick. `solid` is everything solid without a body, or
+    /// only that part of it that is at one of the `looked` at places in the pool, if nothing
+    /// changed anywhere else.
+    pub fn go_on(&mut self, solid: &BTreeMap<EntityId, &Place>, looked: Option<&Marks>) {
+        let gone: Vec<EntityId> = match looked {
+            Some(looked) => {
+                let known = looked.iter().filter_map(|index| self.seen.at_index(index));
+                known.map(|(id, _)| id).filter(|id| !solid.contains_key(id)).collect()
+            }
+            None => {
+                let known = self.seen.iter().map(|(id, _)| id);
+                known.filter(|id| !solid.contains_key(id)).collect()
+            }
+        };
+        for id in gone {
+            self.seen.remove(id);
         }
-        let moving = seen.iter().filter_map(|now| self.drive(now)).collect();
-        Driven { seen: Arc::new(seen), moving }
+        self.moving.clear();
+        for (id, place) in solid {
+            let Place { position, angle, .. } = **place;
+            let now = Seen { position, angle };
+            let before = self.seen.get(*id);
+            if before != Some(&now) {
+                self.moving.extend(before.and_then(|before| before.way_to(&now, *id)));
+                self.seen.set(*id, now);
+            }
+        }
     }
 
-    /// Nothing for what stands still, is new, or was put somewhere else.
-    fn drive(&self, now: &Seen) -> Option<Drive> {
-        let before = self.seen.binary_search_by_key(&now.object, |seen| seen.object).ok()?;
-        let before = self.seen.get(before).filter(|before| *before != now)?;
-        let way = distance(before.position, now.position);
-        let turn = now.angle - before.angle;
-        let turned = turn.raw().min(turn.raw().wrapping_neg());
-        let is_near = way.is_within(FURTHEST, Vec2::ZERO) && turned <= MOST_TURNED;
-        is_near.then_some(Drive { object: now.object, way, turn })
+    /// Notes from now on whether somebody puts other places here, such as those of another run.
+    pub fn watch(&mut self, watch: &Watch) {
+        self.seen.watch(watch);
+    }
+
+    pub fn changes(&self, watch: &Watch) -> Option<&Changes> {
+        self.seen.changes(watch)
+    }
+
+    /// The same as [`Table::follow`].
+    pub fn follow(&mut self, now: &mut Driven, watch: &Watch) {
+        let Driven { seen, moving } = now;
+        self.seen.follow(seen, watch);
+        self.moving.clone_from(moving);
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Drive> {
@@ -100,6 +118,17 @@ impl Driven {
     pub fn of(&self, object: EntityId) -> Option<&Drive> {
         let place = self.moving.binary_search_by_key(&object, |drive| drive.object).ok()?;
         self.moving.get(place)
+    }
+}
+
+impl Seen {
+    /// Nothing for what was put somewhere else.
+    fn way_to(&self, now: &Seen, object: EntityId) -> Option<Drive> {
+        let way = distance(self.position, now.position);
+        let turn = now.angle - self.angle;
+        let turned = turn.raw().min(turn.raw().wrapping_neg());
+        let is_near = way.is_within(FURTHEST, Vec2::ZERO) && turned <= MOST_TURNED;
+        is_near.then_some(Drive { object, way, turn })
     }
 }
 

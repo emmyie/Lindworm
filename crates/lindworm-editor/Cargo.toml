@@ -7,20 +7,22 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
-[dev-dependencies]
-png = "0.18.1"
-
 [dependencies]
 lindworm-app.workspace = true
+lindworm-crew.workspace = true
 lindworm-document.workspace = true
 lindworm-draw.workspace = true
 lindworm-link.workspace = true
 lindworm-player.workspace = true
 lindworm-plugin.workspace = true
+lindworm-run.workspace = true
 lindworm-ui.workspace = true
 lindworm-world.workspace = true
 miniz_oxide = "0.9"
+png = "0.18.1"
+quick-xml = "0.41"
 rfd = "0.18.0"
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 theme-editor = { path = "../../plugins/theme-editor" }

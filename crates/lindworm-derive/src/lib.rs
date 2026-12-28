@@ -21,10 +21,24 @@ use syn::{Attribute, DeriveInput, Expr, ExprLit, Lit, Meta, parse_macro_input};
 /// - `#[hidden]`: only for rules. It is not saved and can only be watched while
 ///   the game runs. Its type can be anything with `Default`, `Clone`,
 ///   `StateHash` and `Debug`.
-#[proc_macro_derive(Component, attributes(default, range, hidden, later))]
+/// - `#[name]`: a text that only rules read, such as the name of a door. The editor does
+///   not offer it for translation.
+#[proc_macro_derive(Component, attributes(default, range, hidden, later, name))]
 pub fn component(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     component::derive(&input).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// Makes a struct usable as a row of a table of data, such as an item with its price. Name
+/// the table in `project!`.
+///
+/// As for a component, it implements `Default`, `Clone` and `StateHash`, the comments are
+/// shown in the editor, `#[default(4.5)]` is for the value of a new row, and `#[name]` for a
+/// text that nobody has to translate.
+#[proc_macro_derive(Row, attributes(default, range, name))]
+pub fn row(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    component::derive_row(&input).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// Makes an enum without values usable as a field of a component.
@@ -61,6 +75,20 @@ pub fn fonts(_: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn animations(_: TokenStream) -> TokenStream {
     files::animations().unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// All files in the folder `tables` of the package that uses this, with the names of the
+/// tables, as `&[(&str, &str)]`.
+#[proc_macro]
+pub fn tables(_: TokenStream) -> TokenStream {
+    files::tables().unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// All files in the folder `languages` of the package that uses this, with the codes of the
+/// languages, as `&[(&str, &str)]`.
+#[proc_macro]
+pub fn languages(_: TokenStream) -> TokenStream {
+    files::languages().unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// The file `input.actions` of the package that uses this, as `Option<&str>`.

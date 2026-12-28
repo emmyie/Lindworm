@@ -35,6 +35,8 @@
     <script>{script}</script>
     <!-- Not in the script, which the browser would read through and keep as long as the page. -->
     <script type="application/octet-stream" id="program">{program}</script>
+    <!-- The regions of the levels, which are compressed one by one. -->
+    <script type="application/octet-stream" id="land">{land}</script>
     <script>
       (async () => {
         const element = document.getElementById("program");
@@ -58,6 +60,14 @@
           // The browser would only say that it could not fetch something.
           throw new Error("The program in this page could not be unpacked. The file may be damaged.");
         });
+        const land = document.getElementById("land");
+        if (land.textContent) {
+          const text = atob(land.textContent);
+          const bytes = new Uint8Array(text.length);
+          for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+          globalThis.lindwormLand = bytes;
+        }
+        land.remove();
         await wasm_bindgen({ module_or_path: program });
       })();
     </script>
