@@ -265,6 +265,9 @@ impl Tick {
             Some((drive.object, drive.mover(place.position.into(), turn(place.angle))))
         });
         self.drives = drives.collect();
+        // Shape numbers must stay valid through every phase of a tick. Forget last tick's
+        // cache only now, before dropping the parts that contain its numbers.
+        self.solver.shapes.begin(&self.world.scenes);
         self.solver.clear();
         self.add_drives();
         for own in colliders.into_iter().flatten() {
@@ -932,5 +935,218 @@ fn mover(body: &Body, position: Fine2, turn: u32) -> Mover {
         is_driven: false,
         falls_through: body.falls_through,
         calm: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate self as lindworm;
+
+    use alloc::sync::Arc;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Vec2, vec2};
+
+    use super::super::Convex;
+    use super::super::map::Map;
+    use super::super::shapes::{Nine, Shapes, TEST_MANY as MANY};
+    use super::super::world::World as PhysicsWorld;
+    use super::*;
+    use crate::{Body, Cell, Collider, Grid, Place, Project, Scene, Sheet, Tile, TileForm, Tiles};
+
+    lindworm::project! {
+        components {}
+        systems { lindworm::physics }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Cache {
+        Empty,
+        Cliff { actual_key: bool },
+    }
+
+    fn scene() -> Scene {
+        let forms = (0..).zip(TileForm::all()).collect();
+        let land = Sheet { forms, grid: Grid::Square, ..Sheet::new("land.png") };
+        Scene { sheets: vec![land], ..Scene::default() }
+    }
+
+    fn map(world: &mut World, at: Vec2, size: i32, sleeps: bool, solid: bool) -> EntityId {
+        let id = world.objects.add("Map");
+        world.place.set(id, Place::at(at));
+        let mut tiles = Tiles {
+            picture: "land.png".into(),
+            size: Vec2::new(Fx::int(size), Fx::ONE),
+            ..Tiles::default()
+        };
+        tiles.cells.set(Cell::new(0, 0), Some(Tile::new(0)));
+        world.tiles.set(id, tiles);
+        world.body.set(id, Body { gravity: Fx::ZERO, sleeps, ..Body::default() });
+        if !solid {
+            world
+                .collider
+                .set(id, Collider { size: Vec2::ZERO, solid: false, ..Collider::default() });
+        }
+        id
+    }
+
+    fn loose_box(world: &mut World, at: Vec2, sleeps: bool, solid: bool) -> EntityId {
+        let id = world.objects.add("Box");
+        world.place.set(id, Place::at(at));
+        world.collider.set(id, Collider { size: vec2!(2, 2), solid, ..Collider::default() });
+        world.body.set(id, Body { gravity: Fx::ZERO, sleeps, ..Body::default() });
+        id
+    }
+
+    fn make_case() -> (World, EntityId, EntityId, EntityId) {
+        let (world, issues) = World::load(0, &scene());
+        assert!(issues.is_empty(), "regression scene issues: {issues:?}");
+        let mut world = world;
+        let sleeping_map = map(&mut world, Vec2::ZERO, 1, true, true);
+        let _moving_map = map(&mut world, Vec2::new(Fx::int(10), Fx::ZERO), 2, false, false);
+        let awake_box = loose_box(&mut world, Vec2::ZERO, false, false);
+        let sleeping_box = loose_box(&mut world, Vec2::new(Fx::int(10), Fx::ZERO), true, true);
+        let _awake_moving_box =
+            loose_box(&mut world, Vec2::new(Fx::int(10), Fx::ZERO), false, false);
+        (world, sleeping_map, sleeping_box, awake_box)
+    }
+
+    fn run_tick(world: &mut World) {
+        advance(world.moving());
+    }
+
+    fn warm_up(world: &mut World, sleeping_map: EntityId, sleeping_box: EntityId) {
+        for _ in 0..40 {
+            run_tick(world);
+        }
+        assert!(world.touches.asleep_in.has(sleeping_map));
+        assert!(world.touches.asleep_in.has(sleeping_box));
+    }
+
+    fn tile(code: u32) -> Tile {
+        Tile {
+            number: (code % 24) as i32,
+            flip: (code / 24) % 2 == 1,
+            turns: ((code / 48) % 6) as u8,
+        }
+    }
+
+    fn some_key(code: u32) -> Nine {
+        let mut nine = [0; 9];
+        nine[0] = tile(code % 288).to_bits();
+        nine[4] = Tile::new(0).to_bits();
+        nine[8] = tile((code / 288) % 288).to_bits();
+        nine
+    }
+
+    fn warmed(scenes: &Arc<Scene>, map: &Map, actual_key: bool) -> Shapes {
+        let mut shapes = Shapes::default();
+        shapes.begin(scenes);
+        let kind = shapes.kind_of(map);
+        if actual_key {
+            let mut nine = [0; 9];
+            nine[4] = Tile::new(0).to_bits();
+            assert_eq!(shapes.learn(kind, &nine), Some(0));
+        }
+        let mut code = 0;
+        while shapes.count() < MANY {
+            assert!(code < 288 * 288, "not enough distinct cache keys");
+            shapes.learn(kind, &some_key(code));
+            code += 1;
+        }
+        shapes
+    }
+
+    fn prepare(world: &mut World, sleeping_map: EntityId, cache: Cache) {
+        let mut moving = world.moving();
+        let mut own = PhysicsWorld::take(&mut moving);
+        let mut touches = take(moving.touches);
+        let mut still = take(&mut moving.index.still);
+        let (mut known, _) = still.begin(&mut own, &mut touches);
+        known.memory.solver.shapes = {
+            let map = own.maps().find(|map| map.object == sleeping_map).expect("sleeping map");
+            match cache {
+                Cache::Empty => {
+                    let mut shapes = Shapes::default();
+                    shapes.begin(&own.scenes);
+                    shapes
+                }
+                Cache::Cliff { actual_key } => warmed(&own.scenes, &map, actual_key),
+            }
+        };
+        still.end(known);
+        own.put_back(&mut moving);
+        *moving.touches = touches;
+        moving.index.still = still;
+    }
+
+    fn retained(world: &World) -> &Known {
+        world.__index.still.retained().expect("retained tick memory")
+    }
+
+    fn cached(world: &World) -> u32 {
+        retained(world).memory.solver.shapes.count()
+    }
+
+    fn geometry(world: &World) -> Vec<(EntityId, Cell, Convex)> {
+        let solver = &retained(world).memory.solver;
+        solver
+            .parts
+            .iter()
+            .filter_map(|part| {
+                let tile = part.tile?;
+                Some((part.object, tile.cell, solver.shapes.block(tile).convex()))
+            })
+            .collect()
+    }
+
+    fn hash(world: &World) -> u64 {
+        let mut hasher = StateHasher::new();
+        world.hash_into(&mut hasher);
+        hasher.finish()
+    }
+
+    fn start_source(world: &mut World, source: EntityId) {
+        world.body.get_mut(source).expect("awake source").velocity = Vec2::new(Fx::ONE, Fx::ZERO);
+    }
+
+    fn check_cliff(actual_key: bool) {
+        let (mut cliff, cliff_map, cliff_box, cliff_source) = make_case();
+        let (mut control, control_map, control_box, control_source) = make_case();
+        assert_eq!(hash(&cliff), hash(&control));
+        warm_up(&mut cliff, cliff_map, cliff_box);
+        warm_up(&mut control, control_map, control_box);
+        prepare(&mut cliff, cliff_map, Cache::Cliff { actual_key });
+        prepare(&mut control, control_map, Cache::Empty);
+        assert_eq!(cached(&cliff), MANY);
+        assert_eq!(cached(&control), 0);
+        start_source(&mut cliff, cliff_source);
+        start_source(&mut control, control_source);
+
+        run_tick(&mut control);
+        run_tick(&mut cliff);
+        assert_eq!(geometry(&cliff), geometry(&control));
+        assert_eq!(hash(&cliff), hash(&control));
+        let expected = if actual_key { MANY + 1 } else { MANY + 2 };
+        assert_eq!(cached(&cliff), expected);
+        assert_eq!(cached(&control), 2);
+
+        run_tick(&mut control);
+        run_tick(&mut cliff);
+        assert_eq!(geometry(&cliff), geometry(&control));
+        assert_eq!(hash(&cliff), hash(&control));
+        assert_eq!(cached(&cliff), 2, "the next tick must clear the cache first");
+        assert_eq!(cached(&control), 2);
+    }
+
+    #[test]
+    fn shape_cache_cliff_does_not_invalidate_between_phases() {
+        check_cliff(false);
+    }
+
+    #[test]
+    fn shape_cache_cliff_does_not_reresolve_retained_geometry() {
+        check_cliff(true);
     }
 }

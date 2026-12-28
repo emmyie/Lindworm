@@ -22,6 +22,9 @@ pub type Nine = [u32; 9];
 /// the time would otherwise need more and more memory.
 const MANY: u32 = 10_000;
 
+#[cfg(test)]
+pub(crate) const TEST_MANY: u32 = MANY;
+
 /// A tile that is solid.
 #[derive(Clone, Copy, PartialEq)]
 pub struct InCell {
@@ -116,6 +119,11 @@ impl Shapes {
 
     pub fn block(&self, tile: InCell) -> Block<'_> {
         Block { cell: tile.cell, shape: &self.all[tile.shape] }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> u32 {
+        self.all.count()
     }
 }
 

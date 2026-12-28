@@ -116,6 +116,11 @@ impl Still {
     pub fn end(&mut self, known: Known) {
         self.known = Some(known);
     }
+
+    #[cfg(test)]
+    pub(crate) fn retained(&self) -> Option<&Known> {
+        self.known.as_ref()
+    }
 }
 
 impl Known {

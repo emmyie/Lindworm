@@ -93,7 +93,6 @@ impl Tick {
 
     fn surfaces(&mut self, which: Maps) -> Vec<Surface> {
         let mut shapes = take(&mut self.solver.shapes);
-        shapes.begin(&self.world.scenes);
         let maps = (0..).zip(self.world.maps()).filter_map(|(number, map)| {
             let sleeper = self.sleeper_of(map.object);
             let mover = self.mover_of(map.object);
