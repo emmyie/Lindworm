@@ -132,10 +132,15 @@ impl<G: Game> History<G> {
     /// leaves the smallest gap, so that the rest is spread over the whole run. The first and
     /// the last one stay.
     fn make_room(&mut self) {
-        while self.snapshots.len() > 2 && bytes_of(&self.snapshots) > ROOM {
+        // Counted once and kept up to date, because counting all of them again after
+        // every dropped one takes longer the more there are.
+        let mut bytes = bytes_of(&self.snapshots);
+        while self.snapshots.len() > 2 && bytes > ROOM {
             let between = 1..self.snapshots.len() - 1;
             let place = between.min_by_key(|place| self.gap_without(*place));
-            self.snapshots.remove(place.expect("there are more than two"));
+            let place = place.expect("there are more than two");
+            bytes = bytes.saturating_sub(self.snapshots[place].game().bytes());
+            self.snapshots.remove(place);
         }
     }
 
