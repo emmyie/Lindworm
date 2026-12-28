@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lindworm-derive",
  "lindworm-link",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytemuck",
  "libc",
@@ -768,11 +768,11 @@ dependencies = [
 
 [[package]]
 name = "lindworm-crew"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "lindworm-derive"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -781,14 +781,14 @@ dependencies = [
 
 [[package]]
 name = "lindworm-draw"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "lindworm-link"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lindworm-run",
  "lindworm-world",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-player"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "foldhash",
  "lindworm-app",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-run"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lindworm-crew",
  "lindworm-sim",
@@ -824,15 +824,15 @@ dependencies = [
 
 [[package]]
 name = "lindworm-sim"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "lindworm-sound"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "lindworm-world"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lindworm-crew",
  "lindworm-derive",
