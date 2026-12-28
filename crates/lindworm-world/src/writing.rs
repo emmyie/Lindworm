@@ -206,9 +206,8 @@ pub enum Piece<'a> {
     Action(&'a str),
 }
 
-/// Splits a text at its marks. Braces around anything else are letters.
-pub fn pieces(text: &str) -> Vec<Piece<'_>> {
-    let mut pieces = Vec::new();
+/// Calls `each` for every piece of a text, in order, without collecting them.
+fn each_piece<'a>(text: &'a str, mut each: impl FnMut(Piece<'a>)) {
     // Where the letters begin that are not in a piece yet, and where to look for a mark.
     let (mut start, mut from) = (0, 0);
     while let Some(open) = text[from..].find('{').map(|at| from + at) {
@@ -220,14 +219,22 @@ pub fn pieces(text: &str) -> Vec<Piece<'_>> {
             continue;
         }
         if start < open {
-            pieces.push(Piece::Letters(text[start..open].into()));
+            each(Piece::Letters(text[start..open].into()));
         }
-        pieces.extend(mark);
+        if let Some(piece) = mark {
+            each(piece);
+        }
         (start, from) = (close + 1, close + 1);
     }
     if start < text.len() {
-        pieces.push(Piece::Letters(text[start..].into()));
+        each(Piece::Letters(text[start..].into()));
     }
+}
+
+/// Splits a text at its marks. Braces around anything else are letters.
+pub fn pieces(text: &str) -> Vec<Piece<'_>> {
+    let mut pieces = Vec::new();
+    each_piece(text, |piece| pieces.push(piece));
     pieces
 }
 
@@ -391,10 +398,15 @@ pub fn replaced(text: &str, new: impl Fn(&Gap) -> Option<String>) -> String {
 pub(crate) fn letters(text: &str) -> Fx {
     // More than anyone writes, and less than a number can hold.
     let one_more = |count: i32| (count + 1).min(30_000);
-    let count = pieces(text).into_iter().fold(0, |count, piece| match piece {
-        Piece::Letters(letters) => letters.chars().fold(count, |count, _| one_more(count)),
-        Piece::Color(_) => count,
-        Piece::Picture(..) | Piece::Action(_) => one_more(count),
+    let mut count = 0;
+    each_piece(text, |piece| match piece {
+        Piece::Letters(letters) => {
+            for _ in letters.chars() {
+                count = one_more(count);
+            }
+        }
+        Piece::Color(_) => {}
+        Piece::Picture(..) | Piece::Action(_) => count = one_more(count),
     });
     Fx::int(count)
 }
