@@ -1,0 +1,18 @@
+[package]
+name = "measure-layout"
+description = "Measures what putting an interface in its place costs, and dumps state for comparison. Measurement only."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Not a part of the engine: the packed editor comes without it.
+[workspace]
+
+[dependencies]
+lindworm-link = { path = "../../crates/lindworm-link" }
+lindworm-player = { path = "../../crates/lindworm-player" }
+lindworm-world = { path = "../../crates/lindworm-world" }
+
+[profile.release]
+debug = "line-tables-only"

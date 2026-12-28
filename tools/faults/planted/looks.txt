@@ -15,9 +15,9 @@ Something hidden leaves a gap in a stack
 test: -p lindworm-world --test interface a_hidden_line_of_a_menu_is_not_there_for_the_player
 @ crates/lindworm-world/src/interface/layout.rs
 <<<
-    let is_shown = |item: &EntityId| !interface.drawing.get(*item).is_some_and(|it| it.hidden);
+            .filter(|item| !interface.drawing.get(*item).is_some_and(|it| it.hidden))
 ---
-    let is_shown = |item: &EntityId| interface.drawing.get(*item).is_none_or(|_| true);
+            .filter(|item| interface.drawing.get(*item).is_none_or(|_| true))
 >>>
 
 === an-order-is-only-for-the-object-itself

@@ -77,34 +77,66 @@ fn count_overlays(interface: &mut Interface, is_new: &[EntityId]) {
 
 /// The objects in each of these stacks. The new ones come in the order in which they were
 /// added, and after all others.
+#[expect(clippy::disallowed_types, reason = "turns a number into a place in a list")]
 fn inside_of(
     interface: &Interface,
     stacks: &[EntityId],
     is_new: &[EntityId],
 ) -> Vec<Vec<EntityId>> {
-    let stack_of = |id: &EntityId| {
-        let parent = interface.objects.get(*id)?.parent?;
-        (stacks.contains(&parent) && !interface.pin.has(*id)).then_some(parent)
-    };
-    let in_stacks = interface.objects.iter().map(|(id, _)| id).filter(|id| stack_of(id).is_some());
-    let old: Vec<EntityId> = in_stacks.filter(|id| !is_new.contains(id)).collect();
-    let all = || old.iter().chain(is_new).copied();
-    let inside = |stack: &EntityId| all().filter(|id| stack_of(id) == Some(*stack)).collect();
-    stacks.iter().map(inside).collect()
+    // Sorted copies turn the search for the stack of an object, and for whether it is
+    // new, into binary searches. Every list keeps the order it had: the buckets follow
+    // `stacks`, and each of them holds what was there in the order the objects are
+    // iterated, then the new ones in the order they were added.
+    let mut by_id: Vec<(EntityId, usize)> = stacks.iter().copied().zip(0..).collect();
+    by_id.sort();
+    let mut sorted_new: Vec<EntityId> = is_new.to_vec();
+    sorted_new.sort();
+    let mut inside: Vec<Vec<EntityId>> = (0..stacks.len()).map(|_| Vec::new()).collect();
+    for (id, object) in interface.objects.iter() {
+        let Some(parent) = object.parent else { continue };
+        let Ok(at) = by_id.binary_search_by_key(&parent, |(id, _)| *id) else { continue };
+        if sorted_new.binary_search(&id).is_ok() || interface.pin.has(id) {
+            continue;
+        }
+        inside[by_id[at].1].push(id);
+    }
+    // A new object that is gone, or whose parent is not one of the stacks, is in none.
+    for id in is_new {
+        let Some(parent) = interface.objects.get(*id).and_then(|object| object.parent) else {
+            continue;
+        };
+        let Ok(at) = by_id.binary_search_by_key(&parent, |(id, _)| *id) else { continue };
+        if interface.pin.has(*id) {
+            continue;
+        }
+        inside[by_id[at].1].push(*id);
+    }
+    inside
 }
 
 /// Keeps the order of what was there, and puts the rest after it. What came together is in
 /// the order in which it is placed.
+#[expect(clippy::disallowed_types, reason = "turns a number into a place in a list")]
 fn order(interface: &mut Interface, id: EntityId, inside: &[EntityId]) {
-    let mut items = interface.stack[id].items.clone();
-    items.retain(|item| inside.contains(item));
-    let new = inside.iter().copied().filter(|item| !items.contains(item));
-    let new: Vec<EntityId> = new.collect();
+    // Sorted copies turn the searches for a kept item and for a new one into binary
+    // searches. The items keep their order, and their list is taken out and put back, so
+    // that it keeps the memory it has.
+    let mut sorted: Vec<EntityId> = inside.to_vec();
+    sorted.sort();
+    let mut items = core::mem::take(&mut interface.stack[id].items);
+    items.retain(|item| sorted.binary_search(item).is_ok());
+    sorted.clear();
+    sorted.extend(items.iter().copied());
+    sorted.sort();
+    let new: Vec<EntityId> =
+        inside.iter().copied().filter(|item| sorted.binary_search(item).is_err()).collect();
     let position = |item: &EntityId| interface.position_of(*item).unwrap_or_default();
     let places: Vec<(Vec2, Vec2)> =
         new.iter().map(|item| (position(item), space_for(interface, *item))).collect();
     for wanted in order_by_place(&places, interface.stack[id].columns) {
-        items.extend((0..).zip(&new).find(|(at, _)| *at == wanted).map(|(_, item)| *item));
+        if let Some(item) = new.get(wanted as usize) {
+            items.push(*item);
+        }
     }
     interface.stack[id].items = items;
 }
@@ -112,9 +144,21 @@ fn order(interface: &mut Interface, id: EntityId, inside: &[EntityId]) {
 /// Puts everything in a stack in its place, scrolls it, and makes the stack as large as it.
 fn fill(interface: &mut Interface, id: EntityId) {
     let stack = &interface.stack[id];
-    // What is hidden takes no room, and keeps its turn for when it shows again.
-    let is_shown = |item: &EntityId| !interface.drawing.get(*item).is_some_and(|it| it.hidden);
-    let items: Vec<EntityId> = stack.items.iter().copied().filter(is_shown).collect();
+    // What is hidden takes no room, and keeps its turn for when it shows again. When no
+    // object has a drawing, a text or a tween, the questions about them are left out.
+    // What rests is left out of `iter`, but `get` still finds it, so these ask `iter_all`.
+    let no_drawing = interface.drawing.iter_all().next().is_none();
+    let no_text = interface.text.iter_all().next().is_none();
+    let no_tween = interface.tween.iter_all().next().is_none();
+    let items: Vec<EntityId> = match no_drawing {
+        true => stack.items.clone(),
+        false => stack
+            .items
+            .iter()
+            .copied()
+            .filter(|item| !interface.drawing.get(*item).is_some_and(|it| it.hidden))
+            .collect(),
+    };
     let sizes: Vec<Vec2> = items.iter().map(|item| space_for(interface, *item)).collect();
     let arranged = arrange(&sizes, stack.columns, stack.gap);
     let own = interface.own_size(id);
@@ -142,13 +186,19 @@ fn fill(interface: &mut Interface, id: EntityId) {
     let (middle, shift) = (stack.middle, stack.shift());
     let (seen, fits) = (stack.seen, stack.fits);
     for (item, place) in items.into_iter().zip(arranged.places) {
-        let aside = aside(interface.text.get(item).filter(|_| interface.own_size(item).is_none()));
+        let aside = match no_text {
+            true => Vec2::ZERO,
+            false => aside(interface.text.get(item).filter(|_| interface.own_size(item).is_none())),
+        };
         let at = Vec2::new(
             place.size.x.saturating_mul(aside.x).saturating_add(place.middle.x),
             place.size.y.saturating_mul(aside.y).saturating_add(place.middle.y),
         );
         let at = minus(plus(plus(at, middle), shift), interface.middle_of(item));
-        let moved = interface.moved(item);
+        let moved = match no_tween {
+            true => Vec2::ZERO,
+            false => interface.moved(item),
+        };
         if let Some(own) = interface.place.get_mut(item) {
             own.position = plus(at, moved);
         }

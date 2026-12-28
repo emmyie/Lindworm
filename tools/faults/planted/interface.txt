@@ -50,11 +50,11 @@ What a rule adds to a stack is sorted by the slots that it got
 test: -p lindworm-world --test interface new_things_in_a_stack_come_in_the_order_in_which_they_were_added
 @ crates/lindworm-world/src/interface/layout.rs
 <<<
-    let all = || old.iter().chain(is_new).copied();
+    for id in is_new {
 ---
-    let mut is_new = is_new.to_vec();
-    is_new.sort();
-    let all = || old.iter().chain(&is_new).copied();
+    let mut by_slot = is_new.to_vec();
+    by_slot.sort();
+    for id in &by_slot {
 >>>
 
 === what-is-pinned-does-not-know-the-window
