@@ -15,8 +15,8 @@ use std::time::Instant;
 use lindworm_link::Scenery;
 use lindworm_player::{Blend, Fonts, Media, Pictures, fill_layers};
 use lindworm_world::{
-    Before, Body, Camera, Cell, Cells, Collider, Drawing, Form, Fx, Grid, Pad, Place, Project,
-    Scene, Sheet, Sim, Sprite, Text, Tile, Tiles, Vec2, fx, vec2,
+    Before, Body, Camera, Cell, Cells, Collider, Drawing, Entry, Form, Fx, Grid, Pad, Place,
+    Project, Scene, Sheet, Sim, Sprite, Text, Tile, Tiles, Vec2, fx, vec2,
 };
 
 lindworm_world::project! {
@@ -38,6 +38,10 @@ struct Scenario {
     /// Sprites in a square around the camera, one unit and a fifth apart.
     sprites: u32,
     texts: u32,
+    /// Text entries that point at the texts, to measure looking up what is typed.
+    entries: u32,
+    /// Distance between things, instead of the usual short spacing.
+    spread: i32,
     /// The side of a map in cells, or 0.
     map: i32,
     /// Whether each row of the map stands by itself.
@@ -58,6 +62,8 @@ const NOTHING: Scenario = Scenario {
     name: "",
     sprites: 0,
     texts: 0,
+    entries: 0,
+    spread: 0,
     map: 0,
     by_row: false,
     isometric: false,
@@ -67,12 +73,22 @@ const NOTHING: Scenario = Scenario {
     pan: 0,
 };
 
-const SCENARIOS: [Scenario; 14] = [
+const SCENARIOS: [Scenario; 17] = [
     Scenario { name: "objects-1k", sprites: 1_000, height: 45, ..NOTHING },
     Scenario { name: "objects-10k", sprites: 10_000, height: 135, ..NOTHING },
     Scenario { name: "objects-20k", sprites: 20_000, height: 190, ..NOTHING },
     Scenario { name: "objects-100k", sprites: 100_000, height: 420, ..NOTHING },
     Scenario { name: "texts-10k", texts: 10_000, height: 135, ..NOTHING },
+    Scenario { name: "offscreen-texts-10k", texts: 10_000, spread: 100, height: 20, ..NOTHING },
+    Scenario { name: "entries-texts-10k", texts: 10_000, entries: 10_000, height: 135, ..NOTHING },
+    Scenario {
+        name: "offscreen-entries-texts-10k",
+        texts: 10_000,
+        entries: 10_000,
+        spread: 100,
+        height: 20,
+        ..NOTHING
+    },
     Scenario { name: "map-near-4096", map: 4096, by_row: true, ..NOTHING },
     Scenario { name: "map-far-4096", map: 4096, height: 4200, ..NOTHING },
     Scenario { name: "map-minimap-4096", map: 4096, by_row: true, minimap: true, ..NOTHING },
@@ -138,7 +154,14 @@ fn add_map(world: &mut World, scenario: Scenario) {
 fn add_things(world: &mut World, scenario: Scenario) {
     let count = scenario.sprites.max(scenario.texts);
     let side = count.isqrt().max(1);
-    let spacing = if scenario.bodies { fx!(3) } else { fx!(1.2) };
+    let spacing = if scenario.spread > 0 {
+        Fx::int(scenario.spread)
+    } else if scenario.bodies {
+        fx!(3)
+    } else {
+        fx!(1.2)
+    };
+    let mut texts = Vec::new();
     for number in 0..count {
         let id = world.objects.add("Thing");
         let [x, y] = [number % side, number / side].map(|at| at as i32 - side as i32 / 2);
@@ -146,6 +169,7 @@ fn add_things(world: &mut World, scenario: Scenario) {
         world.place.set(id, Place::at(at));
         if scenario.texts > 0 {
             world.text.set(id, Text { text: format!("No. {number}"), ..Text::default() });
+            texts.push(id);
             continue;
         }
         let size = vec2!(1, 1);
@@ -155,6 +179,16 @@ fn add_things(world: &mut World, scenario: Scenario) {
             world.collider.set(id, Collider { form: Form::Round, ..Collider::default() });
             world.body.set(id, Body { velocity, gravity: Fx::ZERO, ..Body::default() });
         }
+    }
+    let side = scenario.entries.isqrt().max(1);
+    for number in 0..scenario.entries {
+        let id = world.objects.add("Entry");
+        let [x, y] = [number % side, number / side].map(|at| at as i32 - side as i32 / 2);
+        let at = Vec2::new(Fx::int(x) * spacing, Fx::int(y) * spacing);
+        world.place.set(id, Place::at(at));
+        let value_text = (!texts.is_empty()).then(|| texts[number as usize % texts.len()]);
+        let text = if number == 0 { "typed".into() } else { String::new() };
+        world.entry.set(id, Entry { text, value_text, ..Entry::default() });
     }
 }
 
