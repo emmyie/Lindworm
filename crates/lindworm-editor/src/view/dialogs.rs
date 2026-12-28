@@ -126,6 +126,11 @@ impl Dialogs {
     pub fn shows_export(&self) -> bool {
         self.open.iter().any(|dialog| matches!(dialog, Dialog::Export))
     }
+
+    /// Whether a large area is being painted in a thread, behind its window.
+    pub fn shows_painting(&self) -> bool {
+        self.open.iter().any(|dialog| matches!(dialog, Dialog::Painting(_)))
+    }
 }
 
 /// A file or folder that is about to be made.
