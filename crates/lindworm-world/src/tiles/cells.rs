@@ -13,11 +13,15 @@ use crate::{FieldValue, Kind, Objects, Sheet};
 /// Cells further away than this do not exist. Four times as much still fits into the numbers of
 /// the physics, which count hexagons and diamonds in quarters.
 const FURTHEST: i32 = 500_000_000;
-/// A parsed map fills at most this many cells in total. More is reported when the
-/// scene is loaded, rather than filling memory until it ends: 32M cells are 128 MB
-/// of chunks, which is far above the maps a game makes and bounds what one file
-/// can take. Empty runs only move where the next word starts and count nothing.
-const MOST_CELLS: u64 = 33_554_432;
+/// A map holds at most this many chunks, which is what memory it takes: a chunk is
+/// 1 KB, and up to 4 KB more for the block and the field around it when no other
+/// chunk shares them. 131,072 chunks are therefore at most about 670 MB, however
+/// sparsely they are filled. A chunk holds 256 cells, so this bounds the cells a
+/// map fills at 33,554,432 as well, and with them the work of reading one file.
+/// Empty runs only move where the next word starts and take no chunk. A map that
+/// is painted or generated rather than parsed is not held to this, but one over
+/// it is refused when it is read back.
+const MOST_CHUNKS: u32 = 131_072;
 
 /// One square of the grid of a map. `x` goes right and `y` goes up, and the lower
 /// left corner of the cell 0, 0 is where the object is. How it is with hexagons and diamonds
@@ -200,7 +204,7 @@ fn cells_of([row, column]: Key) -> impl Iterator<Item = Cell> {
 /// Puts the tiles of one line into the chunks. The same as [`Cells::set`] for one cell
 /// after the other, but a chunk is looked up only once while the line goes through it,
 /// because a map is parsed again at every restart.
-fn parse_row(chunks: &mut Chunks, line: &str, filled: &mut u64) -> Option<()> {
+fn parse_row(chunks: &mut Chunks, line: &str) -> Option<()> {
     let mut words = line.split_whitespace();
     let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
     // The chunk that was written last, and where it is.
@@ -215,21 +219,22 @@ fn parse_row(chunks: &mut Chunks, line: &str, filled: &mut u64) -> Option<()> {
         if let Some(tile) = tile
             && count > 0
         {
-            // Both ends are enough, because all cells between them are then too. The
-            // total is bounded by MOST_CELLS, checked before filling, so that no file
-            // can fill memory until it ends.
+            // Both ends are enough, because all cells between them are then too.
             if !Cells::is_possible(cell) || !Cells::is_possible(cell.beside(count - 1, 0)) {
-                return None;
-            }
-            *filled += count as u64;
-            if *filled > MOST_CELLS {
                 return None;
             }
             while cell.x < end.x {
                 let (key, place) = locate(cell);
                 let chunk = match last.take() {
                     Some((at, chunk)) if at == key => chunk,
-                    _ => chunks.edit(key),
+                    _ => {
+                        // A new chunk takes memory even for one filled cell, so their
+                        // number is bounded too, and not only the number of cells.
+                        if chunks.get(key).is_none() && chunks.len() >= MOST_CHUNKS {
+                            return None;
+                        }
+                        chunks.edit(key)
+                    }
                 };
                 let here = (end.x - cell.x).min(SIDE - cell.x.rem_euclid(SIDE));
                 chunk[place..place + here as usize].fill(tile.to_bits());
@@ -408,6 +413,10 @@ impl Cells {
             if place != 0 || is_empty || !Cells::is_possible(first) {
                 return None;
             }
+            // As when parsing, a new chunk counts towards the bound, and not only cells.
+            if cells.chunks.get(key).is_none() && cells.chunks.len() >= MOST_CHUNKS {
+                return None;
+            }
             *cells.chunks.edit(key) = tiles;
         }
         Some(cells)
@@ -433,9 +442,8 @@ impl Cells {
     /// The reverse of [`Cells::write`], or nothing if the text makes no sense.
     pub fn parse(text: &str) -> Option<Cells> {
         let mut chunks = Chunks::default();
-        let mut filled = 0;
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            parse_row(&mut chunks, line, &mut filled)?;
+            parse_row(&mut chunks, line)?;
         }
         chunks.share_plain();
         Some(Cells { chunks })
@@ -875,13 +883,16 @@ mod tests {
         }
     }
 
-    /// A map that would fill more than MOST_CELLS is refused when the text is
-    /// parsed, before the filling, so that no file can fill memory until it
-    /// ends. A run within the budget is let through, so that what was written
-    /// is read back, and an empty run only moves where the next word starts.
+    /// A map that would hold more chunks than MOST_CHUNKS is refused when the text
+    /// is parsed, before the filling goes on, so that no file can fill memory
+    /// until it ends. A map within the bound is let through, so that what was
+    /// written is read back, and an empty run only moves where the next word
+    /// starts.
     #[test]
     fn a_map_too_large_is_refused() {
-        let too_large = format!("0 0 7*{}", MOST_CELLS + 1);
+        // One row fills 16 cells of each chunk it crosses, so this many cells
+        // in one row need more chunks than a map may hold.
+        let too_large = format!("0 0 7*{}", MOST_CHUNKS as i32 * 16 + 1);
         assert!(Cells::parse(&too_large).is_none());
         // Many words together count towards the same total.
         let words = vec!["7*1000000"; 40].join(" ");
@@ -893,5 +904,23 @@ mod tests {
         }
         assert_eq!(Cells::parse(&cells.write()).as_ref(), Some(&cells));
         assert!(Cells::parse("0 0 .*999999999").is_some());
+        // Cells spread far apart fill a new chunk each, and the empty runs between
+        // them are free, so the number of chunks is bounded as well. Each is 4096
+        // cells from the next, which is a field of chunks away, so that no two of
+        // them share a block or a field.
+        let scattered = |most: i32| {
+            (0..most)
+                .map(|n| format!("{} 0 7", n * 4096 - 268_435_456))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(Cells::parse(&scattered(MOST_CHUNKS as i32 + 1)).is_none());
+        let sparse = Cells::parse(&scattered(1000)).unwrap();
+        assert_eq!(Cells::parse(&sparse.write()).as_ref(), Some(&sparse));
+        // The same bound holds for a map that comes in chunks, as over the pipe.
+        let chunks = (0..MOST_CHUNKS as i32 + 1)
+            .map(|n| (Cell::new(n * 4096 - 268_435_456, 0), vec![1; 256]))
+            .collect::<Vec<_>>();
+        assert!(Cells::from_chunks(chunks).is_none());
     }
 }

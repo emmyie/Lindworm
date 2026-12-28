@@ -202,15 +202,16 @@ test: -p lindworm-editor --lib import::record::tests::a_picture_name_that_leads_
                     if !file.is_empty() {
 >>>
 
-=== a-map-too-large-fills-memory
-A scene file fills memory until the run ends
+=== a-scattered-map-fills-memory
+A scene file fills memory with a new chunk for each of a few cells
 test: -p lindworm-world --lib tiles::cells::tests::a_map_too_large_is_refused
 @ crates/lindworm-world/src/tiles/cells.rs
 <<<
-            *filled += count as u64;
-            if *filled > MOST_CELLS {
-                return None;
-            }
+                        if chunks.get(key).is_none() && chunks.len() >= MOST_CHUNKS {
+                            return None;
+                        }
 ---
-            *filled += count as u64;
+                        if chunks.get(key).is_none() && chunks.len() > MOST_CHUNKS {
+                            return None;
+                        }
 >>>

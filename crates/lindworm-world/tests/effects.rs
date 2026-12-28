@@ -1416,6 +1416,15 @@ fn an_object_can_have_any_number_of_particles() {
     run.world.particles[id].throw(100_000);
     step(&mut run, 1);
     assert_eq!(run.world.particles[id].count(), 150_000 + 2 * 1000 / 60);
+    // Far more than the editor offers must fit as well, and not be held at a low
+    // cap: all of a large throw comes in one tick.
+    let (mut run, id) = emitting(
+        Particles { rate: Fx::ZERO, life: fx!(10), vary: Fx::ZERO, ..Particles::default() },
+        0,
+    );
+    run.world.particles[id].throw(500_000);
+    step(&mut run, 1);
+    assert_eq!(run.world.particles[id].count(), 500_000);
 }
 
 /// A number too large for one tick is held at the cap and does not end the run.

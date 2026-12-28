@@ -84,8 +84,11 @@ impl Rope {
         // A loose end lies as far as the rope reaches.
         let is_loose = self.loose && self.length > Fx::ZERO;
         // Halve both parts together while they are too large for the length to fit in
-        // numbers. Halving keeps the direction, so that nothing that worked before
-        // changes and a rope between the furthest places only looks strange.
+        // numbers. The distance between two places is at most Fx::MAX in each part,
+        // so one halving always suffices; the loop is kept so that a larger apart
+        // still cannot panic. Halving both together keeps the direction, up to
+        // rounding toward zero, and a rope between the furthest places only looks
+        // strange.
         let mut apart = distance(near, far);
         let limit = Fx::int(1 << 30).raw() as u64;
         while apart.x.raw().unsigned_abs() > limit || apart.y.raw().unsigned_abs() > limit {

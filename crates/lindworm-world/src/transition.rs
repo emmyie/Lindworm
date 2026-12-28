@@ -123,6 +123,8 @@ pub(crate) fn try_begin_transition(
         transition.level = level;
         return Ok(id);
     }
+    // Nothing that try_add_scene can refuse is left: the names were found above,
+    // and a circle in the copies is reported as an issue, not given back.
     let id = try_add_scene(world, all, &scene.0, Vec2::ZERO)?;
     let transition = world
         .transitions()
@@ -136,12 +138,14 @@ pub(crate) fn try_begin_transition(
     Ok(id)
 }
 
-/// How deep a chain of scenes that copy each other may go, as in regions.
+/// How deep a chain of scenes that copy each other may go, as in regions. The bound
+/// is also what stops a circle here: unlike the copy itself, this walk keeps no list
+/// of the scenes it has seen.
 const DEEPEST: u32 = 16;
 
 /// Whether the outermost object has the component, also through the scenes it
-/// copies. A circle or too deep a chain is an error, because the copy itself
-/// would fail there.
+/// copies. A chain deeper than DEEPEST, or one that goes in a circle, is an error.
+/// A chain that simply ends without the component is not.
 fn has_part(
     all: &Scene,
     top: &crate::SceneObject,
@@ -152,14 +156,13 @@ fn has_part(
         return Ok(true);
     }
     match &top.from {
+        None => Ok(false),
         _ if deep == 0 => Err("a chain of copies is too deep or goes in a circle".into()),
         Some(from) => {
             let (name, _, top) = find_part(all, from)?;
-            has_part(all, top, component, deep - 1).map_err(|problem| {
-                format!("`{name}`: {problem}")
-            })
+            has_part(all, top, component, deep - 1)
+                .map_err(|problem| format!("`{name}`: {problem}"))
         }
-        None => Ok(false),
     }
 }
 
