@@ -53,6 +53,7 @@
 //! check_independent(&recording).unwrap();
 //! ```
 
+use lindworm_run::RunFile;
 pub use lindworm_run::peers::{GuessError, check_wrong_guesses};
 use lindworm_run::step_or_crash;
 pub use lindworm_run::{
@@ -60,7 +61,7 @@ pub use lindworm_run::{
     check_rollback, check_stored_hashes, compare, explore, hashes_to_store, play, shorten,
 };
 pub use lindworm_world::RandomPlayer;
-use lindworm_world::{Actions, Issue, MAIN, Pad, Pads, Project, RunFile, Scene, Sim, Tick, split};
+use lindworm_world::{Actions, Issue, MAIN, Pad, Pads, Project, Scene, Sim, Tick, split};
 
 /// Whether a level that is loaded in regions has what belongs into them in its scene.
 fn is_in_one_piece(all: &Scene) -> bool {

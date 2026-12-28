@@ -11,7 +11,6 @@ rust-version.workspace = true
 lindworm-crew.workspace = true
 lindworm-derive.workspace = true
 lindworm-sim.workspace = true
-miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 [dev-dependencies]
 lindworm-run.workspace = true

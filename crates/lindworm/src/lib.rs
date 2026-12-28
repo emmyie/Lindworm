@@ -11,6 +11,7 @@ pub use lindworm_derive::{
 pub use lindworm_link::{RegionFiles, serve};
 #[cfg(feature = "window")]
 pub use lindworm_player::play;
+pub use lindworm_run::{ENGINE_VERSION, RunFile};
 pub use lindworm_world::*;
 
 /// Everything a game starts from, as a `Result<Scene, String>`: the main scene, all

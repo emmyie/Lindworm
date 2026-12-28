@@ -11,7 +11,8 @@ use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, Inputs, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
-use lindworm_world::{Cells, ENGINE_VERSION, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
+use lindworm_run::ENGINE_VERSION;
+use lindworm_world::{Cells, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
 
 use crate::actions::{self, Request};
 use crate::advice::{Advice, Dismissed, advice_for};

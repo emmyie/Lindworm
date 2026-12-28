@@ -44,7 +44,6 @@ mod rebuild;
 mod regions;
 mod resting;
 mod rows;
-mod run_file;
 mod saved;
 mod scene;
 mod settings;
@@ -102,9 +101,8 @@ pub use regions::{
 };
 pub use resting::{Far, Resting, WhenFar};
 pub use rows::{AnyRows, DataRow, DataTable, InTable, Row, RowOf, Rows};
-pub use run_file::{ENGINE_VERSION, RunFile};
 pub use saved::Saved;
-pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
+pub use scene::{MAIN, Part, ROW, Scene, SceneError, SceneFile, SceneObject};
 pub use settings::{Chosen, Settings};
 pub use sheet::{Clip, Ground, Sheet, TileMotion, is_clip_name};
 pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};

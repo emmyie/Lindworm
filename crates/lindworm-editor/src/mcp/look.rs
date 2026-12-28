@@ -5,7 +5,8 @@ use std::sync::Arc;
 use lindworm_link::{
     FieldKind, Heard, MarkForm, Named, ObjectInfo, Scenery, Soundscape, ValueName, Watched, Whose,
 };
-use lindworm_world::{ENGINE_VERSION, EntityId};
+use lindworm_run::ENGINE_VERSION;
+use lindworm_world::EntityId;
 use serde::Deserialize;
 use serde_json::Value;
 

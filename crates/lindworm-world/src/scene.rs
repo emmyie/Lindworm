@@ -557,7 +557,8 @@ pub(crate) fn top_of(objects: &[SceneObject]) -> Option<&SceneObject> {
 }
 
 /// What is in front of a row of a field.
-pub(crate) const ROW: &str = "      ";
+/// The indent of a row of a scene, in the text of a scene or of a run.
+pub const ROW: &str = "      ";
 
 /// The lines of a value that is written in rows: one that begins with a new line, if
 /// all of it can be read again.

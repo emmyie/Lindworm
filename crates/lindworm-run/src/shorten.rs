@@ -7,10 +7,11 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lindworm_sim::Sim;
-use lindworm_world::{Pad, PadBits, Pads, Project, RunFile, Ways};
+use lindworm_world::{Pad, PadBits, Pads, Project, Ways};
 
 use crate::failure::{Failure, Wrong, parts, step_and_check, way_of, way_part};
 use crate::history::{ROOM, bytes_of, has_room};
+use crate::run_file::RunFile;
 
 /// Ticks that are played to try shorter runs, so that long runs stay quick. A long run
 /// gets a few times its own length on top.

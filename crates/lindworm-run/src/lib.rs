@@ -11,6 +11,7 @@ mod history;
 mod parts;
 pub mod peers;
 mod recording;
+mod run_file;
 mod shorten;
 mod stored;
 
@@ -21,5 +22,6 @@ pub use failure::Failure;
 pub use history::History;
 pub use parts::{PartLists, part_hashes};
 pub use recording::Recording;
+pub use run_file::{ENGINE_VERSION, RunFile};
 pub use shorten::{shorten, shorten_while};
 pub use stored::{check_stored_hashes, hashes_to_store};

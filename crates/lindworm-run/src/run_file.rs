@@ -1,15 +1,9 @@
 //! A run as a text, so that a test can repeat it for as long as the game exists.
 
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
-use crate::project::TICKS_PER_SECOND;
-use crate::scene::ROW;
-use crate::{Actions, PadBits, Pads, Scene};
+use lindworm_world::{Actions, PadBits, Pads, ROW, Scene, TICKS_PER_SECOND};
 
 /// The version of Lindworm that this is, from its `Cargo.toml`. Between two releases it
 /// stays the same, so it only tells releases apart.
@@ -35,7 +29,7 @@ const LONGEST: u64 = 24 * 60 * 60 * TICKS_PER_SECOND as u64;
 /// the same when a level changes.
 ///
 /// ```
-/// # use lindworm_world::RunFile;
+/// # use lindworm_run::RunFile;
 /// // Nothing for a second, and then the first key for 3 ticks.
 /// let text = "lindworm-run 1
 ///
@@ -231,7 +225,6 @@ fn line_in_file(packed: &[Packed], line: u64) -> u64 {
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Base64: three bytes make four letters, and `=` fills the last group up.
-#[expect(clippy::disallowed_types, reason = "an index into the 64 letters")]
 fn to_base64(bytes: &[u8]) -> Vec<u8> {
     let mut text = Vec::new();
     for group in bytes.chunks(3) {
@@ -299,7 +292,7 @@ mod tests {
     use lindworm_sim::Rng;
 
     use super::*;
-    use crate::{Button, Pad};
+    use lindworm_world::{Button, Pad};
 
     fn space() -> impl Iterator<Item = Button> {
         [Button::Space].into_iter()

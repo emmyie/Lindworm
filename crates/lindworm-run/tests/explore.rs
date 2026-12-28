@@ -5,10 +5,10 @@ extern crate lindworm_world as lindworm;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lindworm_run::{Failure, explore, shorten, shorten_while};
+use lindworm_run::{Failure, RunFile, explore, shorten, shorten_while};
 use lindworm_sim::Sim;
 use lindworm_world::{
-    Button, Component, Fx, Pad, Pads, Project, RandomPlayer, RunFile, STEP, Scene, Vec2, fx, vec2,
+    Button, Component, Fx, Pad, Pads, Project, RandomPlayer, STEP, Scene, Vec2, fx, vec2,
 };
 
 /// Walks in a corridor. Whoever leaves it at the sides starts again.

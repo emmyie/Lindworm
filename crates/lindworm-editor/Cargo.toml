@@ -15,6 +15,7 @@ lindworm-draw.workspace = true
 lindworm-link.workspace = true
 lindworm-player.workspace = true
 lindworm-plugin.workspace = true
+lindworm-run.workspace = true
 lindworm-ui.workspace = true
 lindworm-world.workspace = true
 miniz_oxide = "0.9"
