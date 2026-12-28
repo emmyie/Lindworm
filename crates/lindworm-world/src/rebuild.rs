@@ -7,6 +7,7 @@
 //! | What | Kept in | In the copy |
 //! |---|---|---|
 //! | The index of `near`, and who asks it | the world | empty |
+//! | How many letters each text has | the world | read again from the texts |
 //! | What changed since somebody asked | tables and the list of objects | nobody watches |
 //! | Corners, parts and reach of a free form | `Points` | read again from the points |
 //! | Chunks of a map, which copies share | `Cells` | read again into new chunks |

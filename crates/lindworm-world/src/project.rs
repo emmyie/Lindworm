@@ -20,7 +20,7 @@ use crate::transition::advance_transitions;
 use crate::tween::{TweenPart, Tweening, tween_all};
 use crate::view::{Cameras, view_with_mouse};
 use crate::ways::{Routing, move_walkers};
-use crate::writing::write_on;
+use crate::writing::{Tally, write_on};
 use crate::{Acoustics, Follower, Hinge, Pathfinder, Rail, Rope, Track};
 use crate::{
     AnyRows, AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing,
@@ -55,6 +55,9 @@ pub struct Blocks<'a> {
     pub touches: &'a Touches,
     #[doc(hidden)]
     pub index: &'a Index,
+    /// How many letters each text has, kept from one tick to the next.
+    #[doc(hidden)]
+    pub tally: &'a Tally,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub particles: &'a Table<Particles>,
@@ -149,6 +152,10 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn indexed(&mut self) -> Indexed<'_>;
 
     fn texts(&mut self) -> &mut Table<Text>;
+
+    /// The texts and what is kept about how far they are written, for [`end_tick`].
+    #[doc(hidden)]
+    fn writing(&mut self) -> (&mut Table<Text>, &mut Tally);
 
     fn emitting(&mut self) -> Emitting<'_>;
 
@@ -715,7 +722,8 @@ pub fn end_tick(world: &mut impl Project) {
     emit(world.emitting());
     world.drift();
     finish_interface(world);
-    write_on(world.texts());
+    let (texts, tally) = world.writing();
+    write_on(texts, tally);
     hide(world, None);
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
@@ -915,6 +923,8 @@ macro_rules! __world {
             #[doc(hidden)]
             pub __index: $crate::__private::Index,
             #[doc(hidden)]
+            pub __tally: $crate::__private::Tally,
+            #[doc(hidden)]
             pub __loose: $crate::__private::Loose,
             #[doc(hidden)]
             pub __resting: $crate::Resting,
@@ -956,6 +966,7 @@ macro_rules! __world {
                     __pause: ::core::default::Default::default(),
                     __beginning: ::core::default::Default::default(),
                     __index: ::core::default::Default::default(),
+                    __tally: ::core::default::Default::default(),
                     __loose: ::core::default::Default::default(),
                     __resting: ::core::default::Default::default(),
                     __regions: ::core::default::Default::default(),
@@ -1428,6 +1439,7 @@ macro_rules! __world {
                     __pause: self.__pause.rebuilt(),
                     __beginning: scenes,
                     __index: self.__index.rebuilt(),
+                    __tally: self.__tally.rebuilt(),
                     __loose: self.__loose.rebuilt(),
                     __resting: self.__resting.clone(),
                     __regions: self.__regions.rebuilt(),
@@ -1445,6 +1457,7 @@ macro_rules! __world {
                     __pause,
                     __beginning,
                     __index,
+                    __tally: _,
                     __loose,
                     __resting,
                     __regions,
@@ -1466,6 +1479,8 @@ macro_rules! __world {
                 self.__pause = *__pause;
                 self.__beginning.clone_from(__beginning);
                 self.__index.clone_from(__index);
+                // A world that only mirrors another one does not write on itself.
+                self.__tally.reset();
                 self.__loose.clone_from(__loose);
                 self.__resting.clone_from(__resting);
                 self.__regions.clone_from(__regions);
@@ -1493,6 +1508,8 @@ macro_rules! __world {
                     __beginning: beginning,
                     // It only makes `near` faster.
                     __index: _,
+                    // It only saves reading the texts again.
+                    __tally: _,
                     __loose: loose,
                     __resting: resting,
                     __regions: regions,
@@ -1573,6 +1590,7 @@ macro_rules! __world {
                     acoustics: &self.acoustics,
                     touches: &self.touches,
                     index: &self.__index,
+                    tally: &self.__tally,
                     text: &self.text,
                     camera: &self.camera,
                     particles: &self.particles,
@@ -1647,6 +1665,12 @@ macro_rules! __world {
 
             fn texts(&mut self) -> &mut $crate::Table<$crate::Text> {
                 &mut self.text
+            }
+
+            fn writing(
+                &mut self,
+            ) -> (&mut $crate::Table<$crate::Text>, &mut $crate::__private::Tally) {
+                (&mut self.text, &mut self.__tally)
             }
 
             fn emitting(&mut self) -> $crate::__private::Emitting<'_> {

@@ -7,9 +7,10 @@ use alloc::vec::Vec;
 use core::fmt::Display;
 use core::ops::Range;
 
-use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
+use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2, Watch};
 
 use crate::languages::Rule;
+use crate::rebuild::Rebuild;
 use crate::{
     Choice, Color, Component, FieldValue, Kind, Objects, TICKS_PER_SECOND, is_action_name,
 };
@@ -174,9 +175,10 @@ impl Text {
         shown.floor().max(0) as u32
     }
 
-    /// Goes on by one tick.
-    fn advance(&mut self) {
-        if !self.is_over() {
+    /// Goes on by one tick. `all` is how many letters the text has, as worked out by the
+    /// caller, so that it is not read again here.
+    fn advance(&mut self, all: Fx) {
+        if self.speed > Fx::ZERO && self.shown < all {
             // Both are far too small to be more than a number can hold.
             self.shown = self.shown.max(Fx::ZERO) + self.speed / Fx::int(TICKS_PER_SECOND as i32);
         }
@@ -185,11 +187,135 @@ impl Text {
 
 /// Runs at the end of every tick, also of those in which the game is paused: what a text
 /// says is often the reason for the pause.
-pub fn write_on(texts: &mut Table<Text>) {
-    let writing: Vec<EntityId> =
-        texts.iter().filter(|(_, text)| !text.is_over()).map(|(id, _)| id).collect();
-    for id in writing {
-        texts[id].advance();
+pub fn write_on(texts: &mut Table<Text>, tally: &mut Tally) {
+    tally.take_changes(texts);
+    let Tally { letters: kept, writing, .. } = tally;
+    writing.clear();
+    for (id, text) in texts.iter() {
+        let all = count(kept, id, text);
+        if text.speed > Fx::ZERO && text.shown < all {
+            writing.push((id, all));
+        }
+    }
+    for (id, all) in writing.iter() {
+        texts[*id].advance(*all);
+    }
+    tally.take_own(texts);
+}
+
+/// How many letters each text has, kept from one tick to the next, so that a text is not
+/// read again every time someone asks how far it is written.
+///
+/// It only saves time. It is not a part of the state: no hash has it, a copy of a world
+/// begins without it, and everything in it is worked out from the texts again when they may
+/// have changed. The tables note every change, so what is kept is only used while the text
+/// it belongs to is not noted as changed.
+#[derive(Default)]
+pub struct Tally {
+    /// Whose changes in the table of texts this tally takes over.
+    watch: Watch,
+    /// By the place in the table. A place without an entry is read again.
+    letters: Vec<Option<Entry>>,
+    /// Reused for the texts that are still writing, so that no list is asked for anew.
+    writing: Vec<(EntityId, Fx)>,
+}
+
+/// What is kept about one text.
+#[derive(Clone, Copy)]
+struct Entry {
+    /// The text this count belongs to. A place can be used by another text later.
+    id: EntityId,
+    letters: Fx,
+}
+
+impl Clone for Tally {
+    /// A copy of a world is most often only kept, so it begins without what was worked out.
+    fn clone(&self) -> Tally {
+        Tally::default()
+    }
+}
+
+impl Tally {
+    /// Forgets what may have changed since the last call, and watches the table from now on.
+    fn take_changes(&mut self, texts: &mut Table<Text>) {
+        if texts.noted(&self.watch).is_none() {
+            // A copy of a world begins without watchers, so everything is read again.
+            self.letters.clear();
+            texts.watch(&self.watch);
+        }
+        // `take` answers whether the places it names are all that changed. If not, everything
+        // may have changed, for example because a loop asked for all values to change.
+        let all = match texts.noted(&self.watch) {
+            Some(changes) => changes.take(|place| self.forget(place)),
+            None => false,
+        };
+        if !all {
+            self.letters.clear();
+        }
+    }
+
+    /// Forgets the changes that the last call itself made by writing on, so that only what
+    /// others changed is seen the next time.
+    fn take_own(&self, texts: &Table<Text>) {
+        if let Some(changes) = texts.noted(&self.watch) {
+            changes.take(|_| {});
+        }
+    }
+
+    /// Forgets what is kept about one place.
+    #[expect(clippy::disallowed_types, reason = "turns a u32 index into a place in a list")]
+    fn forget(&mut self, place: u32) {
+        if let Some(entry) = self.letters.get_mut(place as usize) {
+            *entry = None;
+        }
+    }
+
+    /// Forgets everything that was worked out, but keeps watching. A world that only mirrors
+    /// another one, such as the one before the last tick, does not write on itself.
+    #[doc(hidden)]
+    pub fn reset(&mut self) {
+        self.letters.clear();
+        self.writing.clear();
+    }
+
+    /// How many letters the text at this place has, if it is kept and may still be right.
+    /// Whoever draws a picture only reads, so nothing is written here: what may have changed
+    /// since it was kept is read again by the caller.
+    #[expect(clippy::disallowed_types, reason = "turns a u32 index into a place in a list")]
+    pub(crate) fn kept(&self, texts: &Table<Text>, id: EntityId) -> Option<Fx> {
+        // Only a table that this tally watches has its changes taken over. A copy of a world
+        // watches nothing, and neither does one whose values may all have changed.
+        let changes = texts.changes(&self.watch)?;
+        if changes.has(id.index()) {
+            return None;
+        }
+        let place = id.index() as usize;
+        let entry = self.letters.get(place)?.as_ref()?;
+        (entry.id == id).then_some(entry.letters)
+    }
+}
+
+/// A new tally knows nothing, and works everything out from the texts again.
+impl Rebuild for Tally {
+    fn rebuilt(&self) -> Tally {
+        Tally::default()
+    }
+}
+
+/// How many letters the text has, kept from the last time if it did not change.
+#[expect(clippy::disallowed_types, reason = "turns a u32 index into a place in a list")]
+fn count(kept: &mut Vec<Option<Entry>>, id: EntityId, text: &Text) -> Fx {
+    let place = id.index() as usize;
+    if kept.len() <= place {
+        kept.resize_with(place + 1, || None);
+    }
+    match kept[place] {
+        Some(entry) if entry.id == id => entry.letters,
+        _ => {
+            let all = letters(&text.text);
+            kept[place] = Some(Entry { id, letters: all });
+            all
+        }
     }
 }
 
@@ -396,6 +522,14 @@ pub fn replaced(text: &str, new: impl Fn(&Gap) -> Option<String>) -> String {
 /// How many letters have to appear until everything is there. A picture and a key count
 /// as one.
 pub(crate) fn letters(text: &str) -> Fx {
+    // Without a mark, every character is a letter, and an ASCII character is one byte, so
+    // they are counted without going through them one by one. The cap — more than anyone
+    // writes, and less than a number can hold — makes the count the same on every platform,
+    // however long the text is.
+    if !text.contains('{') {
+        let count = if text.is_ascii() { text.len() } else { text.chars().take(30_000).count() };
+        return Fx::int(i32::try_from(count.min(30_000)).unwrap_or(30_000));
+    }
     // More than anyone writes, and less than a number can hold.
     let one_more = |count: i32| (count + 1).min(30_000);
     let mut count = 0;
@@ -472,10 +606,11 @@ mod tests {
     fn letters_appear_one_after_the_other() {
         let mut text = Text { speed: fx!(30), ..Text::default() };
         text.say("a{#}ö{coin.png}{jump}");
+        let all = letters(&text.text);
         let mut shown = vec![text.letters_shown()];
         for _ in 0..9 {
             assert!(!text.is_over() || shown.len() > 8);
-            text.advance();
+            text.advance(all);
             shown.push(text.letters_shown());
         }
         assert_eq!(shown, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
@@ -493,9 +628,204 @@ mod tests {
     fn nonsense_does_not_stop_a_text() {
         for (speed, shown) in [(fx!(-1), fx!(0)), (Fx::MAX, Fx::MIN), (fx!(1), Fx::MAX)] {
             let mut text = Text { speed, shown, ..Text::default() };
-            text.advance();
-            text.advance();
+            let all = letters(&text.text);
+            text.advance(all);
+            text.advance(all);
             assert!(text.is_over());
         }
+    }
+
+    #[test]
+    fn a_text_without_marks_is_counted_without_going_through_it() {
+        // The short way and the way through the pieces must agree.
+        for (text, expected) in [
+            ("", 0),
+            ("a", 1),
+            ("a}b", 3),
+            ("öäü", 3),
+            ("a".repeat(40_000).as_str(), 30_000),
+            ("ö".repeat(40_000).as_str(), 30_000),
+        ] {
+            assert_eq!(letters(text), Fx::int(expected), "{text:.20}");
+        }
+        // What has a mark in it goes the way through the pieces.
+        assert_eq!(letters("a{#ff5555}b{#}"), fx!(2));
+        assert_eq!(letters("{jump}{coin.png}"), fx!(2));
+        assert_eq!(letters("{"), fx!(1));
+        assert_eq!(letters("a{b"), fx!(3));
+    }
+
+    /// The way write_on worked before the counts were kept: every text is read again.
+    fn write_on_reading_everything(texts: &mut Table<Text>) {
+        let writing: Vec<EntityId> =
+            texts.iter().filter(|(_, text)| !text.is_over()).map(|(id, _)| id).collect();
+        for id in writing {
+            let all = letters(&texts[id].text);
+            texts[id].advance(all);
+        }
+    }
+
+    fn hash_of(texts: &Table<Text>) -> u64 {
+        let mut hasher = StateHasher::new();
+        texts.hash_into(&mut hasher);
+        hasher.finish()
+    }
+
+    fn id(index: u32, generation: u32) -> EntityId {
+        EntityId::from_bits(u64::from(index) | u64::from(generation) << 32)
+    }
+
+    #[test]
+    fn kept_counts_write_on_the_same_as_reading_everything() {
+        let mut kept = Table::new();
+        let mut read = Table::new();
+        let mut tally = Tally::default();
+        let texts = [
+            (id(0, 0), Text { text: "a".repeat(100), speed: fx!(1), ..Text::default() }),
+            (
+                id(1, 0),
+                Text { text: "{#ff5555}a{#}".repeat(30), speed: fx!(30), ..Text::default() },
+            ),
+            (id(2, 0), Text { text: "short".to_owned(), speed: Fx::ZERO, ..Text::default() }),
+            (
+                id(3, 0),
+                Text {
+                    text: "{jump}!".to_owned(),
+                    speed: fx!(-1),
+                    shown: Fx::MIN,
+                    ..Text::default()
+                },
+            ),
+        ];
+        for (id, text) in &texts {
+            kept.set(*id, text.clone());
+            read.set(*id, text.clone());
+        }
+        for tick in 0..40 {
+            // Now and then something changes the texts, in every way that notes a change.
+            // Both tables get the same changes.
+            for texts in [&mut kept, &mut read] {
+                match tick % 6 {
+                    // A value that is set again, with other words each time.
+                    0 => {
+                        let words = if tick % 12 == 0 {
+                            "{#ff5555}a{#}".repeat(30)
+                        } else {
+                            "{#00ff00}b{#}".repeat(30)
+                        };
+                        texts
+                            .set(id(1, 0), Text { text: words, speed: fx!(30), ..Text::default() });
+                    }
+                    // A rule that says something else, also when it says the same as before.
+                    1 => texts[id(0, 0)].say("something else entirely"),
+                    // A field that is written directly.
+                    2 => texts[id(1, 0)].speed = fx!(60),
+                    3 => texts[id(2, 0)].finish(),
+                    // A loop that may change everything, and a text that comes and goes.
+                    4 => {
+                        for (_, text) in texts.iter_mut() {
+                            text.outline = fx!(0.1);
+                        }
+                        let gone = texts.remove(id(3, 0));
+                        texts.set(id(3, 1), gone.unwrap_or_default());
+                    }
+                    _ => {}
+                }
+            }
+            write_on(&mut kept, &mut tally);
+            write_on_reading_everything(&mut read);
+            assert_eq!(hash_of(&kept), hash_of(&read), "tick {tick}");
+            // What is kept answers the same as a fresh count once the tick is done.
+            for (id, text) in kept.iter() {
+                assert_eq!(tally.kept(&kept, id), Some(letters(&text.text)), "tick {tick}, {id:?}");
+            }
+        }
+    }
+
+    /// The way `letters` worked before the short way: through the pieces, one by one.
+    fn letters_reading_everything(text: &str) -> Fx {
+        let one_more = |count: i32| (count + 1).min(30_000);
+        let mut count = 0;
+        each_piece(text, |piece| match piece {
+            Piece::Letters(letters) => {
+                for _ in letters.chars() {
+                    count = one_more(count);
+                }
+            }
+            Piece::Color(_) => {}
+            Piece::Picture(..) | Piece::Action(_) => count = one_more(count),
+        });
+        Fx::int(count)
+    }
+
+    #[test]
+    #[expect(clippy::disallowed_types, reason = "turns a number into a place in a list")]
+    fn the_short_way_counts_the_same_as_reading_everything() {
+        // A small generator of texts, so that the ways are compared on many of them,
+        // with marks and without, with letters of more than one byte.
+        let alphabet = ['a', 'b', '{', '}', '#', 'ö', '|', '=', ' ', '5', '.'];
+        let mut state = 0x1234_5678u32;
+        for len in [0usize, 1, 2, 7, 64, 300] {
+            for _ in 0..200 {
+                let mut text = String::new();
+                for _ in 0..len {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    text.push(alphabet[(state >> 16) as usize % alphabet.len()]);
+                }
+                assert_eq!(letters(&text), letters_reading_everything(&text), "{text:?}");
+            }
+        }
+        // And texts that are all letters, also longer than the cap.
+        for len in [16, 4096, 40_000] {
+            for letter in ["a", "ö"] {
+                let text = letter.repeat(len);
+                assert_eq!(letters(&text), letters_reading_everything(&text), "{letter} x {len}");
+            }
+        }
+    }
+
+    #[test]
+    #[expect(clippy::disallowed_types, reason = "turns a count into a length for a test")]
+    fn advancing_with_the_count_is_the_same_as_before() {
+        for speed in [fx!(-1), Fx::ZERO, fx!(1), fx!(30), Fx::MAX, Fx::MIN] {
+            for shown in [Fx::MIN, fx!(-1), Fx::ZERO, fx!(1), fx!(5), Fx::MAX] {
+                for all in [0u32, 1, 5, 30_000] {
+                    let mut before =
+                        Text { text: "a".repeat(all as usize), speed, shown, ..Text::default() };
+                    let mut after = before.clone();
+                    // The way advance worked before: ask is_over, which reads the text again.
+                    if !before.is_over() {
+                        before.shown = before.shown.max(Fx::ZERO)
+                            + before.speed / Fx::int(TICKS_PER_SECOND as i32);
+                    }
+                    after.advance(letters(&after.text));
+                    assert_eq!(
+                        before.shown, after.shown,
+                        "speed {speed:?} shown {shown:?} all {all}"
+                    );
+                    assert_eq!(before.is_over(), after.is_over());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_copy_of_the_table_is_read_again() {
+        let mut texts = Table::new();
+        let mut tally = Tally::default();
+        texts.set(id(0, 0), Text { text: "aaa".to_owned(), speed: fx!(1), ..Text::default() });
+        write_on(&mut texts, &mut tally);
+        assert_eq!(tally.kept(&texts, id(0, 0)), Some(fx!(3)));
+        // A copy begins without watchers, so nothing kept may be trusted in it, and a
+        // tally that is worked out from nothing knows nothing either.
+        let mut copy = texts.clone();
+        assert_eq!(tally.kept(&copy, id(0, 0)), None);
+        assert_eq!(tally.rebuilt().kept(&texts, id(0, 0)), None);
+        // Writing on in the copy gives the same as reading everything does.
+        let mut reference = texts.clone();
+        write_on(&mut copy, &mut tally);
+        write_on_reading_everything(&mut reference);
+        assert_eq!(hash_of(&copy), hash_of(&reference));
+        assert_eq!(tally.kept(&copy, id(0, 0)), Some(fx!(3)));
     }
 }
