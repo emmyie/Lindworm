@@ -227,10 +227,7 @@ impl View {
         // As far as a pad can point.
         let most = half.saturating_mul(Fx::ratio(799, 100));
         let clamped = |way: Vec2| Vec2::new(way.x.clamp(-most, most), way.y.clamp(-most, most));
-        let mut way = clamped(Vec2::new(
-            place.x.saturating_sub(self.center.x),
-            place.y.saturating_sub(self.center.y),
-        ));
+        let mut way = clamped(distance(self.center, place));
         if !self.is_whole() {
             let divided = Vec2::new(way.x.saturating_div(half), way.y.saturating_div(half));
             let outer = self.outer(divided, window);

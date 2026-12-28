@@ -106,6 +106,11 @@ impl SoundPlayer {
         self.end_what_is_over(now);
         self.set_effects(now);
         for heard in loudest(&now.played) {
+            // As with what goes on, only what can be heard gets a voice: at a master
+            // volume of nothing, not even a one-shot does.
+            if !is_heard(heard.volume.clamp(0.0, LOUDEST) * self.volume) {
+                continue;
+            }
             let bus = self.bus(&heard.group);
             self.start(heard, Start { bus, ..Start::default() });
         }

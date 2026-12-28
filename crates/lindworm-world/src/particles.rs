@@ -188,11 +188,13 @@ pub struct Dot {
 const JUMP: Fx = Fx::int(5);
 
 /// Never more than this many come in one tick or one throw. A number with too
-/// many digits looks strange (fewer come) and does not end the run.
-const MOST_A_TICK: u32 = 100_000;
-/// Never more than this many are alive at once, which bounds the memory that
-/// a scene value or a rule can take.
-const MOST_ALIVE: u32 = 1_000_000;
+/// many digits looks strange (fewer come) and does not end the run. A million
+/// specks are about 56 MB, so one bad value cannot take down the process.
+const MOST_A_TICK: u32 = 1_000_000;
+/// Never more than this many are alive at once per emitter, which bounds the
+/// memory that one scene value or one rule can take (about 224 MB). Emitters
+/// multiply this, so a game that means to flood still can, deliberately.
+const MOST_ALIVE: u32 = 4_000_000;
 
 /// No particle lives longer, which is more than nine hours. An object with `ahead` goes through
 /// all of its ticks when it is made.
@@ -277,7 +279,8 @@ impl Particles {
         const WHOLE: u64 = Fx::ONE.raw() as u64 * TICKS_PER_SECOND as u64;
         let rest = u64::from(self.cloud.rest) + self.rate.max(Fx::ZERO).raw() as u64;
         self.cloud.rest = (rest % WHOLE) as u32;
-        u32::try_from(rest / WHOLE).unwrap_or(u32::MAX).min(MOST_A_TICK)
+        // rest / WHOLE is at most about 36M, so the cast cannot truncate.
+        ((rest / WHOLE) as u32).min(MOST_A_TICK)
     }
 
     fn add(&mut self, count: u32, place: &Place) {

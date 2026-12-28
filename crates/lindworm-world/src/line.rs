@@ -83,12 +83,18 @@ impl Rope {
         };
         // A loose end lies as far as the rope reaches.
         let is_loose = self.loose && self.length > Fx::ZERO;
-        // The direction is cut to what numbers can say, so that even a rope between
-        // the furthest places looks strange and does not stop the game.
-        let apart = distance(near, far);
-        let bound = Fx::int(1 << 20);
-        let cut = |part: Fx| part.clamp(-bound, bound);
-        let way = Vec2::new(cut(apart.x), cut(apart.y)).normalized_or(vec2!(0, 1));
+        // Halve both parts together while they are too large for the length to fit in
+        // numbers. Halving keeps the direction, so that nothing that worked before
+        // changes and a rope between the furthest places only looks strange.
+        let mut apart = distance(near, far);
+        let limit = Fx::int(1 << 30).raw() as u64;
+        while apart.x.raw().unsigned_abs() > limit || apart.y.raw().unsigned_abs() > limit {
+            apart = Vec2::new(
+                Fx::from_raw(apart.x.raw() / 2),
+                Fx::from_raw(apart.y.raw() / 2),
+            );
+        }
+        let way = apart.normalized_or(vec2!(0, 1));
         let reach = Vec2::new(
             way.x.saturating_mul(self.length),
             way.y.saturating_mul(self.length),

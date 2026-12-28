@@ -5,7 +5,7 @@ use alloc::string::String;
 
 use lindworm_sim::{EntityId, Fx, Vec2};
 
-use crate::load::{find, try_add_scene};
+use crate::load::{find, find_part, try_add_scene};
 use crate::project::Project;
 use crate::timer::nearest_ticks_of;
 use crate::{Component, Scene, SceneFile};
@@ -102,7 +102,7 @@ pub fn begin_transition(
 
 /// Begins a transition like [`begin_transition`], but gives the problem back instead
 /// of panicking. For names that came from a scene file, which is reported when it is
-/// loaded. Note that the scene may already be added when the problem is given back.
+/// loaded. Everything that can be refused is refused before the world changes.
 pub(crate) fn try_begin_transition(
     world: &mut impl Project,
     all: &Scene,
@@ -111,6 +111,10 @@ pub(crate) fn try_begin_transition(
 ) -> Result<EntityId, String> {
     // Now, and not only once the screen is covered.
     find(all, &level.0)?;
+    let (name, _, top) = find_part(all, &scene.0)?;
+    if !has_part(all, top, "transition", DEEPEST)? {
+        return Err(format!("`{name}` has no transition on its outermost object"));
+    }
     // The last wish counts.
     world.interface().beginning.forget_level();
     let table = world.transitions();
@@ -120,17 +124,43 @@ pub(crate) fn try_begin_transition(
         return Ok(id);
     }
     let id = try_add_scene(world, all, &scene.0, Vec2::ZERO)?;
-    match world.transitions().get_mut(id) {
-        Some(transition) => transition.level = level,
-        None => {
-            return Err(format!("`{}` has no transition on its outermost object", scene.0));
-        }
-    }
+    let transition = world
+        .transitions()
+        .get_mut(id)
+        .expect("the check above says the outermost object has a transition");
+    transition.level = level;
     if let Some(overlay) = world.interface().overlay.get_mut(id) {
         // Without it, the level would never open.
         overlay.closes = false;
     }
     Ok(id)
+}
+
+/// How deep a chain of scenes that copy each other may go, as in regions.
+const DEEPEST: u32 = 16;
+
+/// Whether the outermost object has the component, also through the scenes it
+/// copies. A circle or too deep a chain is an error, because the copy itself
+/// would fail there.
+fn has_part(
+    all: &Scene,
+    top: &crate::SceneObject,
+    component: &str,
+    deep: u32,
+) -> Result<bool, String> {
+    if top.part(component).is_some() {
+        return Ok(true);
+    }
+    match &top.from {
+        _ if deep == 0 => Err("a chain of copies is too deep or goes in a circle".into()),
+        Some(from) => {
+            let (name, _, top) = find_part(all, from)?;
+            has_part(all, top, component, deep - 1).map_err(|problem| {
+                format!("`{name}`: {problem}")
+            })
+        }
+        None => Ok(false),
+    }
 }
 
 /// Runs at the end of every tick, also in a pause.

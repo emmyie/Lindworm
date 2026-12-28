@@ -213,7 +213,7 @@ pub fn find<'a>(all: &'a Scene, name: &str) -> Result<(&'a str, &'a Scene), Stri
 }
 
 /// A scene that can be a part of another one, with the object at its top.
-fn find_part<'a>(
+pub(crate) fn find_part<'a>(
     all: &'a Scene,
     name: &str,
 ) -> Result<(&'a str, &'a Scene, &'a SceneObject), String> {

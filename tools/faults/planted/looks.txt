@@ -267,3 +267,27 @@ test: -p lindworm-world --lib tiles::chunks::tests::equal_chunks_that_are_held_a
 ---
                         let _ = key;
 >>>
+
+=== a-camera-too-delayed-panics-every-tick
+A camera with a delay too large overflows every tick
+test: -p lindworm-world --test effects no_value_is_too_large
+@ crates/lindworm-world/src/camera.rs
+<<<
+STEP / (self.delay.max(Fx::ZERO).saturating_add(STEP))
+---
+STEP / (self.delay.max(Fx::ZERO) + STEP)
+>>>
+
+=== a-loose-rope-at-the-furthest-places-panics
+A rope between the furthest places overflows when it is drawn
+test: -p lindworm-world --test effects a_loose_rope_at_the_furthest_places_is_held
+@ crates/lindworm-world/src/line.rs
+<<<
+        while apart.x.raw().unsigned_abs() > limit || apart.y.raw().unsigned_abs() > limit {
+            apart = Vec2::new(
+                Fx::from_raw(apart.x.raw() / 2),
+                Fx::from_raw(apart.y.raw() / 2),
+            );
+        }
+---
+>>>

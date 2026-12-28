@@ -286,13 +286,20 @@ pub fn finish_interface(world: &mut impl Project) {
     interface.close_overlays();
     remove_gone(world);
     for Opened { scene, level, above, writes } in opened.into_iter().chain(keyboard) {
-        // A name from a scene file that does not fit is reported when the scene is
-        // loaded; pressing the button must not stop the game, so it is skipped.
         let id = match level {
             Some(level) => try_begin_transition(world, &scenes, level, &scene),
             None => try_add_scene(world, &scenes, &scene.0, Vec2::ZERO),
         };
-        let Ok(id) = id else { continue };
+        let id = match id {
+            Ok(id) => id,
+            Err(problem) => {
+                // A name from a scene file that does not fit is reported when the scene
+                // is loaded; the press is skipped, says so in the log, and does not
+                // stop the game.
+                world.log_mut().write(problem);
+                continue;
+            }
+        };
         if let Some(overlay) = world.interface().overlay.get_mut(id) {
             overlay.writes = writes;
             overlay.layer = overlay.layer.max(above.saturating_add(1));

@@ -551,7 +551,13 @@ fn no_value_is_too_large() {
 
         world.camera.set(
             id,
-            Camera { height: any(low).max(fx!(0.001)), bloom: any(low), ..Camera::default() },
+            Camera {
+                height: any(low).max(fx!(0.001)),
+                bloom: any(low),
+                delay: any(low),
+                follow: Some(through),
+                ..Camera::default()
+            },
         );
         world.pathfinder.set(
             id,
@@ -588,6 +594,28 @@ fn a_rope_too_long_for_numbers_is_held() {
     let far = run.world.objects.add("Far");
     run.world.place.set(far, Place::at(Vec2::new(fx!(1000000000), fx!(-1000000000))));
     run.world.rope[id].to = Some(far);
+    for _ in 0..2 {
+        step(&mut run, 1);
+        run.world.picture();
+    }
+    assert!(run.world.objects.get(id).is_some(), "the rope came off");
+}
+
+/// A loose rope between the furthest places looks strange and does not end the run.
+#[test]
+fn a_loose_rope_at_the_furthest_places_is_held() {
+    let mut run = start("");
+    let id = run.world.objects.add("Rope");
+    run.world.place.set(id, Place::at(Vec2::new(Fx::MAX, Fx::MIN)));
+    run.world.rope.set(
+        id,
+        Rope {
+            loose: true,
+            length: Fx::MAX,
+            there: Vec2::new(Fx::MAX, Fx::MIN),
+            ..Rope::default()
+        },
+    );
     for _ in 0..2 {
         step(&mut run, 1);
         run.world.picture();
@@ -1388,6 +1416,26 @@ fn an_object_can_have_any_number_of_particles() {
     run.world.particles[id].throw(100_000);
     step(&mut run, 1);
     assert_eq!(run.world.particles[id].count(), 150_000 + 2 * 1000 / 60);
+}
+
+/// A number too large for one tick is held at the cap and does not end the run.
+#[test]
+fn too_many_particles_in_a_tick_are_held() {
+    let many = Particles {
+        rate: Fx::MAX,
+        life: fx!(0.02),
+        vary: Fx::ZERO,
+        seconds: fx!(0.05),
+        ..Particles::default()
+    };
+    let (run, id) = emitting(many, 1);
+    let count = run.world.particles[id].count();
+    assert!(count <= 1_000_000 + 60, "{count} came in one tick");
+    let (mut run, id) = emitting(Particles::default(), 0);
+    run.world.particles[id].throw(2_000_000);
+    step(&mut run, 1);
+    let count = run.world.particles[id].count();
+    assert!(count <= 1_000_000 + 60, "{count} came in one throw");
 }
 
 /// Often nothing, so that the others have to do it alone. Otherwise a number as the editor

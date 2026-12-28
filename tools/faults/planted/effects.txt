@@ -307,3 +307,13 @@ test: -p lindworm-app --lib renderer::tests::tiles_count_towards_a_piece_of_work
 ---
             (pixels, count) = (pixels, count + 1);
 >>>
+
+=== too-many-particles-in-a-tick-are-not-held
+A rate too large fills memory until the run ends
+test: -p lindworm-world --test effects too_many_particles_in_a_tick_are_held
+@ crates/lindworm-world/src/particles.rs
+<<<
+        ((rest / WHOLE) as u32).min(MOST_A_TICK)
+---
+        (rest / WHOLE) as u32
+>>>

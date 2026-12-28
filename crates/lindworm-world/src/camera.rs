@@ -83,7 +83,8 @@ impl Camera {
         // It does not travel through the level to something that has just appeared.
         let is_new = self.followed.filter(is_there).is_none();
         // A delay too large looks strange (the camera stays) and does not crash the run.
-        let part = if is_new { Fx::ONE } else { STEP / self.delay.max(Fx::ZERO).saturating_add(STEP) };
+        let part =
+            if is_new { Fx::ONE } else { STEP / (self.delay.max(Fx::ZERO).saturating_add(STEP)) };
         let now = objects.place(places, id).position;
         let closer =
             |now: Fx, goal: Fx| now.saturating_add(goal.saturating_sub(now).saturating_mul(part));

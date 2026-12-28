@@ -13,10 +13,11 @@ use crate::{FieldValue, Kind, Objects, Sheet};
 /// Cells further away than this do not exist. Four times as much still fits into the numbers of
 /// the physics, which count hexagons and diamonds in quarters.
 const FURTHEST: i32 = 500_000_000;
-/// A run in one line of a scene is at most this many cells. A longer one is
-/// reported when the scene is loaded, rather than filling memory until the
-/// run ends.
-const LONGEST_RUN: i32 = 1_000_000;
+/// A parsed map fills at most this many cells in total. More is reported when the
+/// scene is loaded, rather than filling memory until it ends: 32M cells are 128 MB
+/// of chunks, which is far above the maps a game makes and bounds what one file
+/// can take. Empty runs only move where the next word starts and count nothing.
+const MOST_CELLS: u64 = 33_554_432;
 
 /// One square of the grid of a map. `x` goes right and `y` goes up, and the lower
 /// left corner of the cell 0, 0 is where the object is. How it is with hexagons and diamonds
@@ -199,7 +200,7 @@ fn cells_of([row, column]: Key) -> impl Iterator<Item = Cell> {
 /// Puts the tiles of one line into the chunks. The same as [`Cells::set`] for one cell
 /// after the other, but a chunk is looked up only once while the line goes through it,
 /// because a map is parsed again at every restart.
-fn parse_row(chunks: &mut Chunks, line: &str) -> Option<()> {
+fn parse_row(chunks: &mut Chunks, line: &str, filled: &mut u64) -> Option<()> {
     let mut words = line.split_whitespace();
     let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
     // The chunk that was written last, and where it is.
@@ -214,13 +215,14 @@ fn parse_row(chunks: &mut Chunks, line: &str) -> Option<()> {
         if let Some(tile) = tile
             && count > 0
         {
-            // Both ends are enough, because all cells between them are then too. The run
-            // is also not longer than LONGEST_RUN, so that one line cannot fill memory
-            // until it ends. An empty run only moves where the next word starts.
-            if count > LONGEST_RUN
-                || !Cells::is_possible(cell)
-                || !Cells::is_possible(cell.beside(count - 1, 0))
-            {
+            // Both ends are enough, because all cells between them are then too. The
+            // total is bounded by MOST_CELLS, checked before filling, so that no file
+            // can fill memory until it ends.
+            if !Cells::is_possible(cell) || !Cells::is_possible(cell.beside(count - 1, 0)) {
+                return None;
+            }
+            *filled += count as u64;
+            if *filled > MOST_CELLS {
                 return None;
             }
             while cell.x < end.x {
@@ -431,8 +433,9 @@ impl Cells {
     /// The reverse of [`Cells::write`], or nothing if the text makes no sense.
     pub fn parse(text: &str) -> Option<Cells> {
         let mut chunks = Chunks::default();
+        let mut filled = 0;
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            parse_row(&mut chunks, line)?;
+            parse_row(&mut chunks, line, &mut filled)?;
         }
         chunks.share_plain();
         Some(Cells { chunks })
@@ -567,6 +570,7 @@ impl FieldValue for Cells {
 #[cfg(test)]
 mod tests {
     use alloc::format;
+    use alloc::vec;
 
     use lindworm_sim::Rng;
 
@@ -871,14 +875,23 @@ mod tests {
         }
     }
 
-    /// A run that fills, longer than LONGEST_RUN, is refused when the text is
-    /// parsed, so that one line cannot fill memory until it ends. An empty run
-    /// only moves where the next word starts, and is let through.
+    /// A map that would fill more than MOST_CELLS is refused when the text is
+    /// parsed, before the filling, so that no file can fill memory until it
+    /// ends. A run within the budget is let through, so that what was written
+    /// is read back, and an empty run only moves where the next word starts.
     #[test]
-    fn a_run_too_long_is_refused() {
-        let too_long = format!("0 0 7*{}", LONGEST_RUN + 1);
-        assert!(Cells::parse(&too_long).is_none());
-        assert!(Cells::parse("0 0 7*40").is_some());
+    fn a_map_too_large_is_refused() {
+        let too_large = format!("0 0 7*{}", MOST_CELLS + 1);
+        assert!(Cells::parse(&too_large).is_none());
+        // Many words together count towards the same total.
+        let words = vec!["7*1000000"; 40].join(" ");
+        assert!(Cells::parse(&format!("0 0 {words}")).is_none());
+        // Within the budget, a long run round-trips.
+        let mut cells = Cells::default();
+        for x in 0..2_000_000 {
+            cells.set(Cell::new(x, 0), Some(Tile::new(7)));
+        }
+        assert_eq!(Cells::parse(&cells.write()).as_ref(), Some(&cells));
         assert!(Cells::parse("0 0 .*999999999").is_some());
     }
 }
