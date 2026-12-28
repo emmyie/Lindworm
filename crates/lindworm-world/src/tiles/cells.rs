@@ -204,7 +204,7 @@ fn cells_of([row, column]: Key) -> impl Iterator<Item = Cell> {
 /// Puts the tiles of one line into the chunks. The same as [`Cells::set`] for one cell
 /// after the other, but a chunk is looked up only once while the line goes through it,
 /// because a map is parsed again at every restart.
-fn parse_row(chunks: &mut Chunks, line: &str) -> Option<()> {
+fn parse_row(chunks: &mut Chunks, line: &str, most: u32) -> Option<()> {
     let mut words = line.split_whitespace();
     let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
     // The chunk that was written last, and where it is.
@@ -230,7 +230,7 @@ fn parse_row(chunks: &mut Chunks, line: &str) -> Option<()> {
                     _ => {
                         // A new chunk takes memory even for one filled cell, so their
                         // number is bounded too, and not only the number of cells.
-                        if chunks.get(key).is_none() && chunks.len() >= MOST_CHUNKS {
+                        if chunks.get(key).is_none() && chunks.len() >= most {
                             return None;
                         }
                         chunks.edit(key)
@@ -405,6 +405,14 @@ impl Cells {
 
     /// The reverse of [`Cells::chunks`], or nothing if they make no sense.
     pub fn from_chunks(chunks: impl IntoIterator<Item = (Cell, Vec<u32>)>) -> Option<Cells> {
+        Self::from_chunks_within(chunks, MOST_CHUNKS)
+    }
+
+    /// The same with the bound given, so that a test reaches it without memory.
+    fn from_chunks_within(
+        chunks: impl IntoIterator<Item = (Cell, Vec<u32>)>,
+        most: u32,
+    ) -> Option<Cells> {
         let mut cells = Cells::default();
         for (first, tiles) in chunks {
             let (key, place) = locate(first);
@@ -414,7 +422,7 @@ impl Cells {
                 return None;
             }
             // As when parsing, a new chunk counts towards the bound, and not only cells.
-            if cells.chunks.get(key).is_none() && cells.chunks.len() >= MOST_CHUNKS {
+            if cells.chunks.get(key).is_none() && cells.chunks.len() >= most {
                 return None;
             }
             *cells.chunks.edit(key) = tiles;
@@ -441,9 +449,14 @@ impl Cells {
 
     /// The reverse of [`Cells::write`], or nothing if the text makes no sense.
     pub fn parse(text: &str) -> Option<Cells> {
+        Self::parse_within(text, MOST_CHUNKS)
+    }
+
+    /// The same with the bound given, so that a test reaches it without memory.
+    fn parse_within(text: &str, most: u32) -> Option<Cells> {
         let mut chunks = Chunks::default();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            parse_row(&mut chunks, line)?;
+            parse_row(&mut chunks, line, most)?;
         }
         chunks.share_plain();
         Some(Cells { chunks })
@@ -883,44 +896,44 @@ mod tests {
         }
     }
 
-    /// A map that would hold more chunks than MOST_CHUNKS is refused when the text
+    /// A map that would hold more chunks than are allowed is refused when the text
     /// is parsed, before the filling goes on, so that no file can fill memory
     /// until it ends. A map within the bound is let through, so that what was
     /// written is read back, and an empty run only moves where the next word
-    /// starts.
+    /// starts. The bound is given to the parsing here, so that reaching it in a
+    /// test takes no memory.
     #[test]
     fn a_map_too_large_is_refused() {
+        // The number is a choice, and this says which one was made.
+        assert_eq!(MOST_CHUNKS, 131_072);
+        let most = 64;
         // One row fills 16 cells of each chunk it crosses, so this many cells
         // in one row need more chunks than a map may hold.
-        let too_large = format!("0 0 7*{}", MOST_CHUNKS as i32 * 16 + 1);
-        assert!(Cells::parse(&too_large).is_none());
+        let too_large = format!("0 0 7*{}", most * 16 + 1);
+        assert!(Cells::parse_within(&too_large, most).is_none());
         // Many words together count towards the same total.
-        let words = vec!["7*1000000"; 40].join(" ");
-        assert!(Cells::parse(&format!("0 0 {words}")).is_none());
-        // Within the budget, a long run round-trips.
-        let mut cells = Cells::default();
-        for x in 0..2_000_000 {
-            cells.set(Cell::new(x, 0), Some(Tile::new(7)));
-        }
-        assert_eq!(Cells::parse(&cells.write()).as_ref(), Some(&cells));
-        assert!(Cells::parse("0 0 .*999999999").is_some());
+        let words = vec!["7*300"; 5].join(" ");
+        assert!(Cells::parse_within(&format!("0 0 {words}"), most).is_none());
         // Cells spread far apart fill a new chunk each, and the empty runs between
         // them are free, so the number of chunks is bounded as well. Each is 4096
         // cells from the next, which is a field of chunks away, so that no two of
         // them share a block or a field.
-        let scattered = |most: i32| {
-            (0..most)
-                .map(|n| format!("{} 0 7", n * 4096 - 268_435_456))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        assert!(Cells::parse(&scattered(MOST_CHUNKS as i32 + 1)).is_none());
-        let sparse = Cells::parse(&scattered(1000)).unwrap();
-        assert_eq!(Cells::parse(&sparse.write()).as_ref(), Some(&sparse));
+        let scattered =
+            |n: i32| (0..n).map(|i| format!("{} 0 7", i * 4096)).collect::<Vec<_>>().join("\n");
+        assert!(Cells::parse_within(&scattered(most as i32 + 1), most).is_none());
+        let sparse = Cells::parse_within(&scattered(most as i32), most).unwrap();
+        assert_eq!(Cells::parse_within(&sparse.write(), most).as_ref(), Some(&sparse));
         // The same bound holds for a map that comes in chunks, as over the pipe.
-        let chunks = (0..MOST_CHUNKS as i32 + 1)
-            .map(|n| (Cell::new(n * 4096 - 268_435_456, 0), vec![1; 256]))
+        let chunks = (0..most as i32 + 1)
+            .map(|i| (Cell::new(i * 4096, 0), vec![1; 256]))
             .collect::<Vec<_>>();
-        assert!(Cells::from_chunks(chunks).is_none());
+        assert!(Cells::from_chunks_within(chunks, most).is_none());
+        // Within the bound, a long run round-trips through the real parsing.
+        let mut cells = Cells::default();
+        for x in 0..200_000 {
+            cells.set(Cell::new(x, 0), Some(Tile::new(7)));
+        }
+        assert_eq!(Cells::parse(&cells.write()).as_ref(), Some(&cells));
+        assert!(Cells::parse("0 0 .*999999999").is_some());
     }
 }

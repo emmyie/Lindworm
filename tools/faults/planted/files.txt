@@ -207,11 +207,11 @@ A scene file fills memory with a new chunk for each of a few cells
 test: -p lindworm-world --lib tiles::cells::tests::a_map_too_large_is_refused
 @ crates/lindworm-world/src/tiles/cells.rs
 <<<
-                        if chunks.get(key).is_none() && chunks.len() >= MOST_CHUNKS {
+                        if chunks.get(key).is_none() && chunks.len() >= most {
                             return None;
                         }
 ---
-                        if chunks.get(key).is_none() && chunks.len() > MOST_CHUNKS {
+                        if chunks.get(key).is_none() && chunks.len() > most {
                             return None;
                         }
 >>>
