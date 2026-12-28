@@ -674,9 +674,6 @@ fn a_map_gone_wakes_no_one_by_its_empty_cells() {
     assert!(world.touches.is_asleep(far), "nothing happens, so it sleeps");
     world.objects.remove(map);
     run(&mut world, 30);
-    assert!(
-        world.touches.is_asleep(far),
-        "the empty cells hold no tile that its seal could miss"
-    );
+    assert!(world.touches.is_asleep(far), "the empty cells hold no tile that its seal could miss");
     assert_eq!(world.place[far].position, Vec2::new(fx!(10), fx!(0.5)), "it did not move");
 }

@@ -258,7 +258,13 @@ mod tests {
     #[test]
     fn the_dot_product_adds_the_parts() {
         let dot = |a: Vec2, b: Vec2| a.dot(b);
-        assert_eq!(dot(Vec2::new(Fx::int(1), Fx::int(2)), Vec2::new(Fx::int(3), Fx::int(4))), Fx::int(11));
-        assert_eq!(dot(Vec2::new(Fx::int(-2), Fx::int(5)), Vec2::new(Fx::int(4), Fx::int(-1))), Fx::int(-13));
+        assert_eq!(
+            dot(Vec2::new(Fx::int(1), Fx::int(2)), Vec2::new(Fx::int(3), Fx::int(4))),
+            Fx::int(11)
+        );
+        assert_eq!(
+            dot(Vec2::new(Fx::int(-2), Fx::int(5)), Vec2::new(Fx::int(4), Fx::int(-1))),
+            Fx::int(-13)
+        );
     }
 }

@@ -80,8 +80,8 @@ impl Timer {
     fn hundredths(&self) -> u32 {
         // In u64, so that even the longest timer that fits in `ticks` cannot overflow:
         // ticks is at most i32::MAX, so this is at most about 3.6G, which fits in u32.
-        ((u64::from(self.ticks) * 100 + u64::from(TICKS_PER_SECOND / 2)) / u64::from(TICKS_PER_SECOND))
-            as u32
+        ((u64::from(self.ticks) * 100 + u64::from(TICKS_PER_SECOND / 2))
+            / u64::from(TICKS_PER_SECOND)) as u32
     }
 }
 

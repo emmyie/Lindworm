@@ -92,16 +92,10 @@ impl Rope {
         let mut apart = distance(near, far);
         let limit = Fx::int(1 << 30).raw() as u64;
         while apart.x.raw().unsigned_abs() > limit || apart.y.raw().unsigned_abs() > limit {
-            apart = Vec2::new(
-                Fx::from_raw(apart.x.raw() / 2),
-                Fx::from_raw(apart.y.raw() / 2),
-            );
+            apart = Vec2::new(Fx::from_raw(apart.x.raw() / 2), Fx::from_raw(apart.y.raw() / 2));
         }
         let way = apart.normalized_or(vec2!(0, 1));
-        let reach = Vec2::new(
-            way.x.saturating_mul(self.length),
-            way.y.saturating_mul(self.length),
-        );
+        let reach = Vec2::new(way.x.saturating_mul(self.length), way.y.saturating_mul(self.length));
         let far = if is_loose { moved(near, reach) } else { far };
         [near, far]
     }

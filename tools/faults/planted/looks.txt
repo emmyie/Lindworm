@@ -284,10 +284,7 @@ test: -p lindworm-world --test effects a_loose_rope_at_the_furthest_places_is_he
 @ crates/lindworm-world/src/line.rs
 <<<
         while apart.x.raw().unsigned_abs() > limit || apart.y.raw().unsigned_abs() > limit {
-            apart = Vec2::new(
-                Fx::from_raw(apart.x.raw() / 2),
-                Fx::from_raw(apart.y.raw() / 2),
-            );
+            apart = Vec2::new(Fx::from_raw(apart.x.raw() / 2), Fx::from_raw(apart.y.raw() / 2));
         }
 ---
 >>>

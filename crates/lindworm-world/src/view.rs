@@ -231,10 +231,7 @@ impl View {
         if !self.is_whole() {
             let divided = Vec2::new(way.x.saturating_div(half), way.y.saturating_div(half));
             let outer = self.outer(divided, window);
-            way = clamped(Vec2::new(
-                outer.x.saturating_mul(half),
-                outer.y.saturating_mul(half),
-            ));
+            way = clamped(Vec2::new(outer.x.saturating_mul(half), outer.y.saturating_mul(half)));
         }
         [way.x, way.y].map(|part| part.saturating_mul(unit).floor() as i16)
     }
