@@ -145,7 +145,7 @@ test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
 
 === dot-product-of-two-vectors-subtracts
 Dot product of two vectors subtracts
-test: --manifest-path games/arena/Cargo.toml tests::chasers_do_not_block_each_other_behind_a_wall
+test: -p lindworm-sim --lib vec2::tests::the_dot_product_adds_the_parts
 @ crates/lindworm-sim/src/vec2.rs
 <<<
         self.x * other.x + self.y * other.y

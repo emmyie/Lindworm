@@ -77,6 +77,15 @@ mod tests {
         assert_eq!(expected.map(|_| rng.next_u32()), expected);
     }
 
+    /// The planted fault `numbers-from-a-range-come-from-the-low-bits` is noticed here:
+    /// a range is mapped from the high bits of the draw, not the low ones.
+    #[test]
+    fn a_range_comes_from_the_high_bits() {
+        let mut rng = Rng::new(42, 54);
+        let drawn = [(); 6].map(|()| rng.below(100));
+        assert_eq!(drawn, [63, 48, 72, 51, 74, 79]);
+    }
+
     #[test]
     fn ranges_stay_in_bounds_and_cost_one_draw() {
         let mut rng = Rng::new(1, 1);

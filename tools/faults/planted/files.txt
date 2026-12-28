@@ -2,7 +2,7 @@
 
 === writing-a-scene-forgets-the-open-level
 Writing a scene forgets the open level
-test: -p lindworm-world --lib run_file::tests::any_run_is_the_same_after_it_was_written
+test: -p lindworm-run --lib run_file::tests::any_run_is_the_same_after_it_was_written
 @ crates/lindworm-world/src/scene.rs
 <<<
             text.push_str(&format!("\nlevel {}\n", escape(level)));
@@ -119,8 +119,8 @@ test: -p lindworm-world --lib keys::tests::a_pad_fits_into_numbers_and_older_one
 
 === a-run-file-groups-inputs-by-buttons-alone
 A run file groups inputs by buttons alone
-test: -p lindworm-world --lib run_file::tests::any_run_is_the_same_after_it_was_written
-@ crates/lindworm-world/src/run_file.rs
+test: -p lindworm-run --lib run_file::tests::any_run_is_the_same_after_it_was_written
+@ crates/lindworm-run/src/run_file.rs
 <<<
         for same in self.pads.chunk_by(|a, b| a == b) {
 ---
@@ -130,7 +130,7 @@ test: -p lindworm-world --lib run_file::tests::any_run_is_the_same_after_it_was_
 === a-kept-run-is-not-translated-to-the-actions-of-today
 A kept run is not translated to the actions of today
 test: -p lindworm --test kept an_action_in_another_place_still_does_the_same
-@ crates/lindworm-world/src/run_file.rs
+@ crates/lindworm-run/src/run_file.rs
 <<<
             *pads = pads.translated(&translation);
 ---

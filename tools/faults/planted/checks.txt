@@ -66,8 +66,8 @@ test: -p lindworm-run --lib peers::tests::computers_that_agree_are_still_compare
 
 === a-saved-run-forgets-its-version
 A saved run does not say which version of the engine made it
-test: -p lindworm-world --lib run_file::tests::any_run_is_the_same_after_it_was_written
-@ crates/lindworm-world/src/run_file.rs
+test: -p lindworm-run --lib run_file::tests::any_run_is_the_same_after_it_was_written
+@ crates/lindworm-run/src/run_file.rs
 <<<
             text.push_str(&format!("pressed 0 {major:x} {minor:x} {patch:x}\n"));
 ---

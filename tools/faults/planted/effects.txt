@@ -114,11 +114,11 @@ test: -p lindworm-world --test effects the_last_wish_counts_while_the_screen_clo
 <<<
     if let Some((id, transition)) = closing {
         transition.level = level;
-        return id;
+        return Ok(id);
     }
 ---
     if let Some((id, _)) = closing {
-        return id;
+        return Ok(id);
     }
 >>>
 
