@@ -66,9 +66,13 @@ The rollback check no longer rolls back
 test: -p lindworm --test kept a_run_starts_with_what_was_saved_before_it
 @ crates/lindworm-run/src/checks.rs
 <<<
-        sim = recent[0].0.clone();
+            if at == 0 && recent.len() == depth {
+                next = Some(sim.clone());
+            }
 ---
-        sim = recent[recent.len() - 1].0.clone();
+            if at + 1 == recent.len() && recent.len() == depth {
+                next = Some(sim.clone());
+            }
 >>>
 
 === the-comparison-accepts-a-list-that-ends-early

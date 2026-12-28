@@ -118,19 +118,28 @@ fn expect_same<G: Game>(
 pub fn check_rollback<G: Game>(recording: &Recording<G>, depth: usize) -> Result<(), RunError> {
     assert!(depth > 0, "rolling back 0 ticks checks nothing");
     let expected = play(recording)?;
-    let mut sim = recording.first_state();
-    let mut recent: VecDeque<(Sim<G>, &[G::Input])> = VecDeque::new();
+    let first = recording.first_state();
+    // The inputs of the last `depth` ticks. A round steps through all of them, starting
+    // from the state before the oldest one, so that any error adds up. Until the list is
+    // full, every round starts at the beginning.
+    let mut recent: VecDeque<&[G::Input]> = VecDeque::new();
+    // Where the next round starts once the list is full: the state after the first step
+    // of this one. None means the beginning.
+    let mut start = None;
     for inputs in recording.ticks() {
-        recent.push_back((sim.clone(), inputs));
+        recent.push_back(inputs);
         if recent.len() > depth {
             recent.pop_front();
         }
-        // Continue from the oldest snapshot, so that any error adds up.
-        sim = recent[0].0.clone();
-        for (snapshot, inputs) in &mut recent {
-            *snapshot = sim.clone();
+        let mut sim = start.take().unwrap_or_else(|| first.clone());
+        let mut next = None;
+        for (at, inputs) in recent.iter().enumerate() {
             step_or_crash(&mut sim, inputs).map_err(RunError::Crash)?;
+            if at == 0 && recent.len() == depth {
+                next = Some(sim.clone());
+            }
         }
+        start = next;
         expect_same(recording, &expected, &sim, "rolling back")?;
     }
     Ok(())
