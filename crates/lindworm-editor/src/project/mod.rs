@@ -1,6 +1,6 @@
 //! The project on disk, and the program that cargo makes of it.
 
-mod builder;
+pub(crate) mod builder;
 mod export;
 pub mod files;
 mod folder;

@@ -302,7 +302,7 @@ fn walk(world: &mut World) {
 
         // Cargo can copy a program again that did not change, which gives it a new time.
         let name = format!("kept{}", std::env::consts::EXE_SUFFIX);
-        let built = root.join(".lindworm/build/debug").join(name);
+        let built = crate::project::builder::build_folder_in(root).join("debug").join(name);
         let file = fs::File::options().write(true).open(built).unwrap();
         file.set_modified(SystemTime::now()).unwrap();
         drop(file);

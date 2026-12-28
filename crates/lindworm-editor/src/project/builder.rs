@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -206,12 +207,24 @@ fn stamps(folder: &Folder) -> Vec<(PathBuf, SystemTime)> {
     files.filter_map(stamp).collect()
 }
 
+/// Where the build goes: in the project, unless this is a test. Every test
+/// builds a project of its own, and a shared cache keeps them from compiling
+/// the libraries again for each one. Cargo tells the builds apart by what is
+/// in them, so sharing the cache cannot mix two projects up.
+pub(crate) fn build_folder_in(root: &Path) -> PathBuf {
+    if cfg!(test) {
+        env::temp_dir().join("lindworm-editor-test-build")
+    } else {
+        Folder::working_folder_in(root).join("build")
+    }
+}
+
 /// Builds a project, and returns when that is done.
 pub fn build_now(folder: &Folder) -> Finished {
     let result = programs::command("cargo")
         .args(["build", "--message-format=json", "--color=never"])
         .current_dir(folder.root())
-        .env("CARGO_TARGET_DIR", folder.working_folder().join("build"))
+        .env("CARGO_TARGET_DIR", build_folder_in(folder.root()))
         .stdin(Stdio::null())
         .output();
     match result {
