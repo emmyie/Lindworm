@@ -1,6 +1,9 @@
+#![expect(clippy::disallowed_types, reason = "turns places in a line into usize")]
+
 //! Where things go that stand in lines, and what holds on to an edge. The game and the
 //! editor both use it, so that they show the same.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use lindworm_sim::{Fx, Vec2, fx};
@@ -34,26 +37,24 @@ pub fn arrange(sizes: &[Vec2], columns: i32, gap: Fx) -> Arranged {
     let count = (0..).zip(sizes).last().map_or(0, |(last, _): (i32, _)| last + 1);
     let columns = in_a_line(columns, count);
     let cell = |at: i32| (at % columns, at / columns);
-    let widest = |column: i32| {
-        let inside = (0..).zip(sizes).filter(|(at, _)| cell(*at).0 == column);
-        inside.map(|(_, size)| size.x).max().unwrap_or(Fx::ZERO)
-    };
-    let highest = |line: i32| {
-        let inside = (0..).zip(sizes).filter(|(at, _)| cell(*at).1 == line);
-        inside.map(|(_, size)| size.y).max().unwrap_or(Fx::ZERO)
-    };
     let lines = if count == 0 { 0 } else { cell(count - 1).1 + 1 };
-    let (width, across) = in_line((0..columns.min(count)).map(widest), gap);
-    let (height, down) = in_line((0..lines).map(highest), gap);
-
-    let find = |all: &[(Fx, Fx)], wanted: i32| {
-        let found = (0..).zip(all).find(|(at, _): &(i32, _)| *at == wanted);
-        found.map_or((Fx::ZERO, Fx::ZERO), |(_, place)| *place)
-    };
+    // The widest thing in each column and the highest in each line, in one pass over the
+    // things. Every column and line in these lists holds at least one thing, so starting
+    // from the smallest number leaves every maximum as it is.
+    let mut wide = vec![Fx::MIN; columns.min(count) as usize];
+    let mut high = vec![Fx::MIN; lines as usize];
+    for (at, size) in (0..).zip(sizes) {
+        let (column, line) = cell(at);
+        wide[column as usize] = wide[column as usize].max(size.x);
+        high[line as usize] = high[line as usize].max(size.y);
+    }
+    let (width, across) = in_line(wide.into_iter(), gap);
+    let (height, down) = in_line(high.into_iter(), gap);
     let places = (0..).zip(sizes).map(|(at, _)| {
         let (column, line) = cell(at);
-        let ((x, width), (y, height)) = (find(&across, column), find(&down, line));
-        Place { middle: Vec2::new(x, y.saturating_mul(-Fx::ONE)), size: Vec2::new(width, height) }
+        let (x, w) = across[column as usize];
+        let (y, h) = down[line as usize];
+        Place { middle: Vec2::new(x, y.saturating_mul(-Fx::ONE)), size: Vec2::new(w, h) }
     });
     Arranged { size: Vec2::new(width, height), places: places.collect() }
 }
@@ -116,4 +117,75 @@ pub fn order_by_place(places: &[(Vec2, Vec2)], columns: i32) -> Vec<i32> {
         line.sort_by_key(|(_, place, _)| place.x);
     }
     lines.into_iter().flatten().map(|(at, ..)| at).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::Rng;
+
+    use super::*;
+
+    /// How arrange worked before the columns and lines were counted in one pass: every
+    /// column and every line looked through all of the things, and every place searched
+    /// the lists of columns and lines again. Kept to check that the fast way is the same.
+    fn slowly(sizes: &[Vec2], columns: i32, gap: Fx) -> Arranged {
+        let count = (0..).zip(sizes).last().map_or(0, |(last, _): (i32, _)| last + 1);
+        let columns = in_a_line(columns, count);
+        let cell = |at: i32| (at % columns, at / columns);
+        let widest = |column: i32| {
+            let inside = (0..).zip(sizes).filter(|(at, _)| cell(*at).0 == column);
+            inside.map(|(_, size)| size.x).max().unwrap_or(Fx::ZERO)
+        };
+        let highest = |line: i32| {
+            let inside = (0..).zip(sizes).filter(|(at, _)| cell(*at).1 == line);
+            inside.map(|(_, size)| size.y).max().unwrap_or(Fx::ZERO)
+        };
+        let lines = if count == 0 { 0 } else { cell(count - 1).1 + 1 };
+        let (width, across) = in_line((0..columns.min(count)).map(widest), gap);
+        let (height, down) = in_line((0..lines).map(highest), gap);
+        let find = |all: &[(Fx, Fx)], wanted: i32| {
+            let found = (0..).zip(all).find(|(at, _): &(i32, _)| *at == wanted);
+            found.map_or((Fx::ZERO, Fx::ZERO), |(_, place)| *place)
+        };
+        let places = (0..).zip(sizes).map(|(at, _)| {
+            let (column, line) = cell(at);
+            let ((x, width), (y, height)) = (find(&across, column), find(&down, line));
+            Place {
+                middle: Vec2::new(x, y.saturating_mul(-Fx::ONE)),
+                size: Vec2::new(width, height),
+            }
+        });
+        Arranged { size: Vec2::new(width, height), places: places.collect() }
+    }
+
+    #[test]
+    fn arranging_is_the_same_as_it_was() {
+        let fixed: &[(&[Vec2], i32)] = &[
+            (&[], 0),
+            (&[], 3),
+            (&[Vec2::new(Fx::ONE, Fx::ONE)], 1),
+            (&[Vec2::new(Fx::ONE, Fx::ONE)], 5),
+            (&[Vec2::ZERO, Vec2::ZERO, Vec2::ZERO], 2),
+            (&[Vec2::new(Fx::MIN, Fx::MIN), Vec2::new(Fx::ONE, Fx::ONE)], 1),
+            (&[Vec2::new(Fx::ONE, Fx::MIN), Vec2::new(Fx::MIN, Fx::ONE)], 2),
+        ];
+        for (sizes, columns) in fixed {
+            for gap in [Fx::ZERO, Fx::ONE, Fx::ratio(-1, 2)] {
+                assert_eq!(arrange(sizes, *columns, gap), slowly(sizes, *columns, gap));
+            }
+        }
+        let mut rng = Rng::new(19, 0);
+        for _ in 0..200 {
+            let count = rng.below(30);
+            let sizes: Vec<Vec2> = (0..count)
+                .map(|_| {
+                    let side = |rng: &mut Rng| Fx::ratio(rng.below(41) as i32 - 20, 8);
+                    Vec2::new(side(&mut rng), side(&mut rng))
+                })
+                .collect();
+            let columns = rng.below(12) as i32 - 3;
+            let gap = Fx::ratio(rng.below(9) as i32 - 4, 2);
+            assert_eq!(arrange(&sizes, columns, gap), slowly(&sizes, columns, gap));
+        }
+    }
 }
