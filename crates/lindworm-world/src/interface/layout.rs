@@ -146,9 +146,10 @@ fn fill(interface: &mut Interface, id: EntityId) {
     let stack = &interface.stack[id];
     // What is hidden takes no room, and keeps its turn for when it shows again. When no
     // object has a drawing, a text or a tween, the questions about them are left out.
-    let no_drawing = interface.drawing.iter().next().is_none();
-    let no_text = interface.text.iter().next().is_none();
-    let no_tween = interface.tween.iter().next().is_none();
+    // What rests is left out of `iter`, but `get` still finds it, so these ask `iter_all`.
+    let no_drawing = interface.drawing.iter_all().next().is_none();
+    let no_text = interface.text.iter_all().next().is_none();
+    let no_tween = interface.tween.iter_all().next().is_none();
     let items: Vec<EntityId> = match no_drawing {
         true => stack.items.clone(),
         false => stack

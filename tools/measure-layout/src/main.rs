@@ -21,9 +21,9 @@ use std::time::Instant;
 
 use lindworm_player::SoundPlayer;
 use lindworm_world::{
-    Acoustics, Align, Before, Camera, Color, Drawing, EntityId, Fx, Game, Overlay, Pad, Pages, Pin,
-    Place, Play, Project, Scene, Shape, Side, Sim, Sound, Sprite, Stack, StateHash, StateHasher,
-    Text, Tick, Trail, Tween, Vec2, Vertical, fx, vec2,
+    Acoustics, Align, Before, Camera, Color, Drawing, EntityId, Fx, Game, GameSettings, Overlay,
+    Pad, Pages, Pin, Place, Play, Project, Scene, Shape, Side, Sim, Sound, Sprite, Stack, StateHash,
+    StateHasher, Text, Tick, Trail, Tween, Vec2, Vertical, WhenFar, fx, vec2,
 };
 
 lindworm_world::project! {
@@ -310,6 +310,9 @@ const SCENARIOS: &[Scenario] = &[
         height: 135,
         ..NOTHING
     },
+    // A stack in the world, far from the camera, in a game where far things rest, with
+    // drawings, texts and tweens on the items that stop.
+    Scenario { name: "eq-resting", kind: Kind::Eq, height: 135, ..NOTHING },
 ];
 
 /// The place in [`SCENARIOS`] of the game that is set up next.
@@ -785,10 +788,56 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// A stack in the world, far from the camera, in a game where far things rest. Its items
+/// stop, so that their rows are left out of `iter` while `finish_interface` still finds
+/// them with `get`: hidden drawings, texts seen from the right, and tweens that have
+/// moved a little before their items stop.
+fn add_resting_layout(world: &mut World) {
+    let stack = world.objects.add("List");
+    world.place.set(stack, Place::at(Vec2::new(Fx::int(2000), Fx::ZERO)));
+    world.stack.set(stack, Stack::default());
+    for at in 0..24 {
+        let item = world.objects.add("Item");
+        world.objects.get_mut(item).unwrap().parent = Some(stack);
+        world.place.set(item, Place::default());
+        match at % 4 {
+            0 => {
+                world.shape.set(item, Shape { size: vec2!(4, 1), ..Shape::default() });
+                world.drawing.set(item, Drawing { hidden: true, ..Drawing::default() });
+            }
+            1 => {
+                world.text.set(
+                    item,
+                    Text {
+                        text: "rest".to_owned(),
+                        width: fx!(8),
+                        align: Align::Right,
+                        ..Text::default()
+                    },
+                );
+            }
+            2 => {
+                world.shape.set(item, Shape { size: vec2!(4, 1), ..Shape::default() });
+            }
+            _ => {
+                world.shape.set(item, Shape { size: vec2!(4, 1), ..Shape::default() });
+                world.tween.set(
+                    item,
+                    Tween { seconds: fx!(600), move_by: vec2!(1, 0), ..Tween::default() },
+                );
+            }
+        }
+    }
+}
+
 /// The layout of an eq scenario: the plain layout, plus the extras its name asks for, so
 /// that every path of putting an interface in its place is exercised: hidden items, texts
 /// with and without a shape, tweens, scrolling with a thumb, pages, and pins.
 fn add_eq_layout(world: &mut World, scenario: Scenario) {
+    if scenario.name == "eq-resting" {
+        add_resting_layout(world);
+        return;
+    }
     add_layout(world, scenario);
     let stacks: Vec<EntityId> = world.stack.iter().map(|(id, _)| id).collect();
     let items_of = |stack: EntityId| -> Vec<EntityId> {
@@ -918,6 +967,17 @@ fn dump(world: &World, name: &str, tick: i64, full: bool) {
         pichash,
         fnv1a(stacks.as_bytes())
     );
+    // Who rests now: during the tick's end, `finish_interface` ran while the rows of
+    // these places were left out of `iter` and still found by `get`.
+    let blocks = world.blocks();
+    let far = |id: EntityId| blocks.resting.is_far(id);
+    let far_all = blocks.objects.iter().filter(|(id, _)| far(*id)).count();
+    let far_drawing = world.drawing.iter_all().filter(|(id, _)| far(*id)).count();
+    let far_text = world.text.iter_all().filter(|(id, _)| far(*id)).count();
+    let far_tween = world.tween.iter_all().filter(|(id, _)| far(*id)).count();
+    println!(
+        "{name} tick {tick} far {far_all} far_drawing {far_drawing} far_text {far_text} far_tween {far_tween}"
+    );
     if full {
         println!("{name} tick {tick} pictures {:?}", pictures);
         for (id, stack) in world.stack.iter() {
@@ -933,7 +993,14 @@ fn dump(world: &World, name: &str, tick: i64, full: bool) {
 /// after the cold settlement and after every tick, with a direct settlement in between as
 /// the timing runs do.
 fn measure_eq(scenario: Scenario) {
-    let mut world = World::new(1, &Scene::default());
+    let scene = match scenario.name {
+        "eq-resting" => Scene {
+            game: GameSettings { far: WhenFar::Rests, ..GameSettings::default() },
+            ..Scene::default()
+        },
+        _ => Scene::default(),
+    };
+    let mut world = World::new(1, &scene);
     let camera = world.objects.add("Camera");
     world.place.set(camera, Place::default());
     let height = Fx::int(scenario.height);
