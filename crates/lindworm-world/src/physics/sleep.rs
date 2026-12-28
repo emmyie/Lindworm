@@ -51,6 +51,9 @@ pub struct Asleep {
     rested: bool,
 }
 
+// By hand instead of hash_fields!, so that old hashes keep (see the notes below). The macro
+// cannot guard this impl: a new field must be added here by hand, and the order must not
+// change.
 impl StateHash for Asleep {
     fn hash_into(&self, hasher: &mut StateHasher) {
         let Asleep { exact, colliders, grips, holds, ropes, seal, rested } = self;

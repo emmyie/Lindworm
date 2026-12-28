@@ -73,7 +73,9 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
 fn chosen_or_first(interface: &Interface, overlay: EntityId, choices: &[EntityId]) -> EntityId {
     let chosen = interface.overlay[overlay].chosen.filter(|id| choices.contains(id));
     let first = || highest(interface, choices.iter().copied());
-    chosen.or_else(first).expect("an overlay with the keys has choices")
+    // use_interface calls steer only for what top() handed out, and top() takes only an
+    // overlay whose choices are not empty, so there is always a first.
+    chosen.or_else(first).expect("the choices are not empty")
 }
 
 /// The one that is highest up, and of those the one furthest left.
