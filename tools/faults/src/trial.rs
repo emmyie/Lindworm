@@ -147,6 +147,10 @@ impl Trial {
         command.current_dir(&self.copy).env("CARGO_TARGET_DIR", &self.build);
         // Nobody debugs these builds. Without this, they take less time and space.
         command.env("CARGO_PROFILE_DEV_DEBUG", "0");
+        // A fault is noticed by compiling it anew, not by running it long, and
+        // every fault compiles the crate it changes: these builds stay where
+        // compiling is fastest, whatever the tests of the workspace use.
+        command.env("CARGO_PROFILE_TEST_OPT_LEVEL", "0");
         command
     }
 }
