@@ -491,7 +491,7 @@ fn lay(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures) ->
             return Shape::rect([0.0; 2], [0.0; 2], Color::CLEAR);
         };
         let swap = swaps.iter().find(|swap| (swap.first..=swap.last).contains(&tile.number));
-        tile.number += swap.map_or(0, |swap| swap.by);
+        tile.number = tile.number.saturating_add(swap.map_or(0, |swap| swap.by));
         let look = TileLook { center: [0.0; 2], half, angle, color, grid: *grid, ground: *ground };
         pictures.tile(look, frame, tile)
     });

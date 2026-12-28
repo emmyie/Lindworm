@@ -24,13 +24,13 @@ pub use choices::{Does, Entry, Picker, PushButton, Sets, Slider};
 pub use parts::{Bar, Liveliness, Overlay, Pages, Pin, Side, Stack};
 pub use seen::{Area, Showing};
 
-use crate::load::add_scene;
+use crate::load::try_add_scene;
 use crate::project::{Beginning, Pause, remove_gone};
-use crate::transition::begin_transition;
+use crate::transition::try_begin_transition;
 use crate::view::Cameras;
 use crate::{
-    Blocks, Camera, Drawing, Keys, Objects, Pad, Place, Project, SceneFile, Settings, Shape,
-    Sounds, Sprite, Text, Tween,
+    ActionKind, Blocks, Camera, Drawing, Keys, Objects, Pad, Place, Project, SceneFile, Settings,
+    Shape, Sounds, Sprite, Text, Tween,
 };
 
 /// The components of an interface. A game without any of them keeps the hashes that it had
@@ -286,10 +286,13 @@ pub fn finish_interface(world: &mut impl Project) {
     interface.close_overlays();
     remove_gone(world);
     for Opened { scene, level, above, writes } in opened.into_iter().chain(keyboard) {
+        // A name from a scene file that does not fit is reported when the scene is
+        // loaded; pressing the button must not stop the game, so it is skipped.
         let id = match level {
-            Some(level) => begin_transition(world, &scenes, level, &scene),
-            None => add_scene(world, &scenes, &scene.0, Vec2::ZERO),
+            Some(level) => try_begin_transition(world, &scenes, level, &scene),
+            None => try_add_scene(world, &scenes, &scene.0, Vec2::ZERO),
         };
+        let Ok(id) = id else { continue };
         if let Some(overlay) = world.interface().overlay.get_mut(id) {
             overlay.writes = writes;
             overlay.layer = overlay.layer.max(above.saturating_add(1));
@@ -422,7 +425,17 @@ impl Interface<'_> {
             Does::Quit => self.keys.quit(),
             Does::ChangeKey => {
                 let action = button.action.clone();
-                self.keys.ask_for_key(&action);
+                // The name came from a scene file. One that is not a button action is
+                // skipped rather than stopping the game; rules that ask directly still
+                // get the panic that [`Keys::ask_for_key`] documents.
+                let is_button = self
+                    .keys
+                    .actions()
+                    .get(&action)
+                    .is_some_and(|known| known.kind == ActionKind::Button);
+                if is_button {
+                    self.keys.ask_for_key(&action);
+                }
             }
             Does::FirstKeys => self.keys.use_first_keys(),
             Does::ShowPage => {

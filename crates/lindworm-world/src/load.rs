@@ -118,20 +118,32 @@ fn find_named(all: &Scene, kind: Kind, text: &str) -> Result<(), String> {
 /// If there is no such scene, or if it cannot be placed.
 #[track_caller]
 pub fn add_scene(world: &mut impl Project, all: &Scene, name: &str, position: Vec2) -> EntityId {
+    match try_add_scene(world, all, name, position) {
+        Ok(id) => id,
+        Err(problem) => panic!("{problem}"),
+    }
+}
+
+/// Adds a scene like [`add_scene`], but gives the problem back instead of panicking.
+/// For a name that came from a scene file: that is reported when the scene is
+/// loaded, and must not stop the game when a button is pressed.
+pub(crate) fn try_add_scene(
+    world: &mut impl Project,
+    all: &Scene,
+    name: &str,
+    position: Vec2,
+) -> Result<EntityId, String> {
     let (added, _) = adding(world, all, |loader| {
         let (name, _, top) = find_part(all, name)?;
         let id = loader.objects.add(&top.name);
         loader.added.push(id);
         loader.copy(name, id).map(|()| id)
     });
-    let id = match added {
-        Ok(id) => id,
-        Err(problem) => panic!("{problem}"),
-    };
+    let id = added?;
     let places = world.moving().place;
     let place = places.get(id).cloned().unwrap_or_default();
     places.set(id, Place { position, ..place });
-    id
+    Ok(id)
 }
 
 /// Adds the objects of a region to the level that is open. They can refer to the objects of

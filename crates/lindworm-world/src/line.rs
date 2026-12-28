@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Vec2, fx, vec2};
 
+use crate::blocks::{distance, moved};
 use crate::picture::line_scale;
 use crate::{Bend, Blocks, Color, Component, Path, Place, Rope};
 
@@ -78,12 +79,21 @@ impl Rope {
         let to = self.to.filter(|to| blocks.objects.get(*to).is_some());
         let far = match to {
             Some(to) => blocks.objects.place(blocks.place, to).point(self.there),
-            None => place.position + self.there,
+            None => moved(place.position, self.there),
         };
         // A loose end lies as far as the rope reaches.
         let is_loose = self.loose && self.length > Fx::ZERO;
-        let way = (far - near).normalized_or(vec2!(0, 1));
-        let far = if is_loose { near + way * self.length } else { far };
+        // The direction is cut to what numbers can say, so that even a rope between
+        // the furthest places looks strange and does not stop the game.
+        let apart = distance(near, far);
+        let bound = Fx::int(1 << 20);
+        let cut = |part: Fx| part.clamp(-bound, bound);
+        let way = Vec2::new(cut(apart.x), cut(apart.y)).normalized_or(vec2!(0, 1));
+        let reach = Vec2::new(
+            way.x.saturating_mul(self.length),
+            way.y.saturating_mul(self.length),
+        );
+        let far = if is_loose { moved(near, reach) } else { far };
         [near, far]
     }
 }

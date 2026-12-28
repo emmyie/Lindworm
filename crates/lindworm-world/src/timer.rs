@@ -78,7 +78,10 @@ impl Timer {
 
     /// The same in hundredths, which are enough to tell two ticks apart.
     fn hundredths(&self) -> u32 {
-        (self.ticks * 100 + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND
+        // In u64, so that even the longest timer that fits in `ticks` cannot overflow.
+        let hundredths =
+            (u64::from(self.ticks) * 100 + u64::from(TICKS_PER_SECOND / 2)) / u64::from(TICKS_PER_SECOND);
+        hundredths.min(u64::from(u32::MAX)) as u32
     }
 }
 
@@ -224,6 +227,9 @@ mod tests {
         assert_eq!(format!("{:?}", Timer { ticks: 65 }), "1.08 s");
         assert_eq!(format!("{:?}", Some(Timer { ticks: 120 })), "Some(2.00 s)");
         assert_eq!(format!("{:?}", Timer::default()), "not running");
+        // The longest timer there is must not overflow when it is shown.
+        let longest = format!("{:?}", Timer { ticks: i32::MAX as u32 });
+        assert!(longest.ends_with(" s"), "{longest}");
     }
 
     #[test]

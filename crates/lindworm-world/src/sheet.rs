@@ -228,7 +228,10 @@ impl Sheet {
             let TileMotion { first, last, frames, step, speed } = *motion;
             let passed = i128::from(speed.max(Fx::ZERO).raw()) * i128::from(ticks);
             let passed = passed / i128::from(Fx::ONE.raw()) / i128::from(TICKS_PER_SECOND);
-            let by = (passed % i128::from(frames.max(1))) as i32 * step;
+            // In i128 and cut to what fits in the number of a tile: a step too large looks
+            // strange and does not stop the run.
+            let by = (passed % i128::from(frames.max(1))) * i128::from(step);
+            let by = by.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32;
             Swap { first, last, by }
         };
         self.motions.iter().map(swap).filter(|swap| swap.by != 0).collect()
@@ -559,5 +562,16 @@ kind water
             let error = Sheet::parse("land.png", &format!("lindworm-frames 1\n{line}\n"));
             assert_eq!(error.unwrap_err().problem, problem, "{line}");
         }
+    }
+
+    /// A motion whose step is too large is cut to what fits in the number of a
+    /// tile, rather than overflowing when the swaps are made.
+    #[test]
+    fn a_step_too_large_is_cut() {
+        let text = "lindworm-frames 1\n\nmoving 0-1 frames 268402689 step 268402688 speed 60\n";
+        let sheet = Sheet::parse("land.png", text).unwrap();
+        let swaps = sheet.swaps(200_000_000);
+        assert_eq!(swaps.len(), 1);
+        assert_eq!(swaps[0].by, i32::MAX);
     }
 }

@@ -13,6 +13,10 @@ use crate::{FieldValue, Kind, Objects, Sheet};
 /// Cells further away than this do not exist. Four times as much still fits into the numbers of
 /// the physics, which count hexagons and diamonds in quarters.
 const FURTHEST: i32 = 500_000_000;
+/// A run in one line of a scene is at most this many cells. A longer one is
+/// reported when the scene is loaded, rather than filling memory until the
+/// run ends.
+const LONGEST_RUN: i32 = 1_000_000;
 
 /// One square of the grid of a map. `x` goes right and `y` goes up, and the lower
 /// left corner of the cell 0, 0 is where the object is. How it is with hexagons and diamonds
@@ -210,8 +214,13 @@ fn parse_row(chunks: &mut Chunks, line: &str) -> Option<()> {
         if let Some(tile) = tile
             && count > 0
         {
-            // Both ends are enough, because all cells between them are then too.
-            if !Cells::is_possible(cell) || !Cells::is_possible(cell.beside(count - 1, 0)) {
+            // Both ends are enough, because all cells between them are then too. The run
+            // is also not longer than LONGEST_RUN, so that one line cannot fill memory
+            // until it ends. An empty run only moves where the next word starts.
+            if count > LONGEST_RUN
+                || !Cells::is_possible(cell)
+                || !Cells::is_possible(cell.beside(count - 1, 0))
+            {
                 return None;
             }
             while cell.x < end.x {
@@ -860,5 +869,16 @@ mod tests {
             let cell = near();
             assert_eq!(reader.bits(cell), cells.bits(cell), "{cell:?}");
         }
+    }
+
+    /// A run that fills, longer than LONGEST_RUN, is refused when the text is
+    /// parsed, so that one line cannot fill memory until it ends. An empty run
+    /// only moves where the next word starts, and is let through.
+    #[test]
+    fn a_run_too_long_is_refused() {
+        let too_long = format!("0 0 7*{}", LONGEST_RUN + 1);
+        assert!(Cells::parse(&too_long).is_none());
+        assert!(Cells::parse("0 0 7*40").is_some());
+        assert!(Cells::parse("0 0 .*999999999").is_some());
     }
 }

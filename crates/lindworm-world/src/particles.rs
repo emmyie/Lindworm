@@ -187,6 +187,13 @@ pub struct Dot {
 /// the way.
 const JUMP: Fx = Fx::int(5);
 
+/// Never more than this many come in one tick or one throw. A number with too
+/// many digits looks strange (fewer come) and does not end the run.
+const MOST_A_TICK: u32 = 100_000;
+/// Never more than this many are alive at once, which bounds the memory that
+/// a scene value or a rule can take.
+const MOST_ALIVE: u32 = 1_000_000;
+
 /// No particle lives longer, which is more than nine hours. An object with `ahead` goes through
 /// all of its ticks when it is made.
 const LONGEST_LIFE: Fx = Fx::int(32_767);
@@ -210,7 +217,7 @@ enum Chance {
 impl Particles {
     /// Throws this many at once, on top of those that come by themselves.
     pub fn throw(&mut self, count: u32) {
-        self.cloud.wanted = self.cloud.wanted.saturating_add(count);
+        self.cloud.wanted = self.cloud.wanted.saturating_add(count.min(MOST_A_TICK));
     }
 
     /// Whether no more will come by themselves, and the last one is gone.
@@ -270,7 +277,7 @@ impl Particles {
         const WHOLE: u64 = Fx::ONE.raw() as u64 * TICKS_PER_SECOND as u64;
         let rest = u64::from(self.cloud.rest) + self.rate.max(Fx::ZERO).raw() as u64;
         self.cloud.rest = (rest % WHOLE) as u32;
-        (rest / WHOLE) as u32
+        u32::try_from(rest / WHOLE).unwrap_or(u32::MAX).min(MOST_A_TICK)
     }
 
     fn add(&mut self, count: u32, place: &Place) {
@@ -280,6 +287,11 @@ impl Particles {
         }
         let start = distance(way, place.position);
         for one in 1..=count {
+            // Never more than MOST_ALIVE at once, however large the rate or the burst is.
+            let alive = u32::try_from(self.cloud.specks.len()).unwrap_or(u32::MAX);
+            if alive >= MOST_ALIVE {
+                break;
+            }
             let number = self.cloud.count;
             self.cloud.count = number.wrapping_add(1);
             // Along the way of this tick, or something fast would leave a trail with gaps.

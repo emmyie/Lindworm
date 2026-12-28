@@ -1,8 +1,11 @@
 //! Covers the screen while the level changes.
 
+use alloc::format;
+use alloc::string::String;
+
 use lindworm_sim::{EntityId, Fx, Vec2};
 
-use crate::load::{add_scene, find};
+use crate::load::{find, try_add_scene};
 use crate::project::Project;
 use crate::timer::nearest_ticks_of;
 use crate::{Component, Scene, SceneFile};
@@ -91,28 +94,43 @@ pub fn begin_transition(
     level: SceneFile,
     scene: &SceneFile,
 ) -> EntityId {
-    // Now, and not only once the screen is covered.
-    if let Err(problem) = find(all, &level.0) {
-        panic!("{problem}");
+    match try_begin_transition(world, all, level, scene) {
+        Ok(id) => id,
+        Err(problem) => panic!("{problem}"),
     }
+}
+
+/// Begins a transition like [`begin_transition`], but gives the problem back instead
+/// of panicking. For names that came from a scene file, which is reported when it is
+/// loaded. Note that the scene may already be added when the problem is given back.
+pub(crate) fn try_begin_transition(
+    world: &mut impl Project,
+    all: &Scene,
+    level: SceneFile,
+    scene: &SceneFile,
+) -> Result<EntityId, String> {
+    // Now, and not only once the screen is covered.
+    find(all, &level.0)?;
     // The last wish counts.
     world.interface().beginning.forget_level();
     let table = world.transitions();
     let closing = table.iter_mut().find(|(_, transition)| !transition.level.0.is_empty());
     if let Some((id, transition)) = closing {
         transition.level = level;
-        return id;
+        return Ok(id);
     }
-    let id = add_scene(world, all, &scene.0, Vec2::ZERO);
+    let id = try_add_scene(world, all, &scene.0, Vec2::ZERO)?;
     match world.transitions().get_mut(id) {
         Some(transition) => transition.level = level,
-        None => panic!("`{}` has no transition on its outermost object", scene.0),
+        None => {
+            return Err(format!("`{}` has no transition on its outermost object", scene.0));
+        }
     }
     if let Some(overlay) = world.interface().overlay.get_mut(id) {
         // Without it, the level would never open.
         overlay.closes = false;
     }
-    id
+    Ok(id)
 }
 
 /// Runs at the end of every tick, also in a pause.
