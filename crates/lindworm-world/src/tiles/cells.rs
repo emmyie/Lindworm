@@ -912,7 +912,7 @@ mod tests {
         let too_large = format!("0 0 7*{}", most * 16 + 1);
         assert!(Cells::parse_within(&too_large, most).is_none());
         // Many words together count towards the same total.
-        let words = vec!["7*300"; 5].join(" ");
+        let words = ["7*300"; 5].join(" ");
         assert!(Cells::parse_within(&format!("0 0 {words}"), most).is_none());
         // Cells spread far apart fill a new chunk each, and the empty runs between
         // them are free, so the number of chunks is bounded as well. Each is 4096
