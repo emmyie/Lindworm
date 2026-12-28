@@ -8,8 +8,14 @@ use lindworm_world::TICKS_PER_SECOND;
 const MUSIC_FADE: f32 = 1.0;
 /// Everything else that ends early fades quickly, so that it does not click.
 const FADE: f32 = 0.05;
-/// What is quieter than this cannot be heard.
+/// What is quieter than this cannot be heard, and gets no voice of its own:
+/// a world full of humming machines then costs only what can be heard.
 const SILENT: f32 = 0.001;
+
+/// Whether a sound is loud enough to be worth mixing.
+fn is_heard(volume: f32) -> bool {
+    volume > SILENT
+}
 /// Rules can ask for any volume, but nobody should be hurt by it.
 const LOUDEST: f32 = 4.0;
 const AS_IT_IS: Heard =
@@ -105,10 +111,21 @@ impl SoundPlayer {
         }
         for going in &now.going {
             let tone = self.tone(&going.heard);
-            if let (Some(voice), Some(speakers)) =
-                (self.going.get(&going.object), &mut self.speakers)
-            {
-                speakers.change(voice.number, tone);
+            let number = self.going.get(&going.object).map(|voice| voice.number);
+            if let (Some(number), Some(speakers)) = (number, &mut self.speakers) {
+                if is_heard(tone.volume) {
+                    speakers.change(number, tone);
+                } else {
+                    // Out of earshot: it stops being mixed. If it comes near
+                    // again, it starts where it would be by then.
+                    speakers.stop(number, FADE);
+                    self.going.remove(&going.object);
+                }
+                continue;
+            }
+            // Only what can be heard gets a voice, so that a world full of
+            // humming machines costs only what is near enough to hear.
+            if !is_heard(tone.volume) {
                 continue;
             }
             // Something that has been going on for a while is not at its start, for
@@ -243,7 +260,7 @@ fn effects_of(now: &Soundscape, group: &str) -> Effects {
 /// tick, one of them is enough.
 fn loudest(played: &[Heard]) -> Vec<&Heard> {
     let mut found: Vec<&Heard> = Vec::new();
-    for heard in played.iter().filter(|heard| heard.volume > SILENT) {
+    for heard in played.iter().filter(|heard| is_heard(heard.volume)) {
         match found.iter_mut().find(|known| known.file == heard.file) {
             Some(known) if known.volume >= heard.volume => {}
             Some(known) => *known = heard,
@@ -292,6 +309,14 @@ mod tests {
         assert_eq!((of.dull, of.hall, of.hall_size), (0.5, 0.6, 0.4));
         let of = effects_of(&now, "music");
         assert_eq!((of.dull, of.hall, of.hall_size), (0.5, 0.2, 0.9));
+    }
+
+    #[test]
+    fn what_cannot_be_heard_gets_no_voice() {
+        assert!(!is_heard(0.0));
+        assert!(!is_heard(SILENT));
+        assert!(is_heard(0.01));
+        assert!(is_heard(1.0));
     }
 
     #[test]

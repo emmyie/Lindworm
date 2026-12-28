@@ -18,7 +18,7 @@ Drag a sound from the list into the scene. This makes an object with a [sound](o
 
 If a rule changes the values of a loop, such as **Volume** or **Pitch**, you hear it at once.
 
-Loops and music are never cut off, however many there are. Of the sounds that play once, the 64 newest are heard.
+Loops and music are never cut off, however many there are. Of the sounds that play once, the 64 newest are heard. A loop that comes from a place is only mixed while it can be heard: past its [reach](#sounds-that-come-from-a-place) it costs nothing, so a world full of humming machines is still cheap to listen to.
 
 ## From a rule
 
