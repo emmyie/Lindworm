@@ -214,7 +214,10 @@ pub fn write_on(texts: &mut Table<Text>, tally: &mut Tally) {
 pub struct Tally {
     /// Whose changes in the table of texts this tally takes over.
     watch: Watch,
-    /// By the place in the table. A place without an entry is read again.
+    /// By the place in the table. A place without an entry is read again. The list grows to
+    /// the highest place a text has ever had and does not shrink again (except when everything
+    /// is forgotten), so the memory it keeps follows the highest place, not the number of
+    /// texts.
     letters: Vec<Option<Entry>>,
     /// Reused for the texts that are still writing, so that no list is asked for anew.
     writing: Vec<(EntityId, Fx)>,
@@ -225,7 +228,8 @@ pub struct Tally {
 struct Entry {
     /// The text this count belongs to. A place can be used by another text later.
     id: EntityId,
-    letters: Fx,
+    /// Whole letters only: `letters` never answers a fraction, and the cap keeps it small.
+    letters: i32,
 }
 
 impl Clone for Tally {
@@ -256,6 +260,12 @@ impl Tally {
 
     /// Forgets the changes that the last call itself made by writing on, so that only what
     /// others changed is seen the next time.
+    ///
+    /// `take` clears ALL notes, not only the ones made here. That is sound only because
+    /// `write_on` is the sole writer between `take_changes` and `take_own`: nothing else runs
+    /// in between, so every note cleared was made by the advances above. Were anything else to
+    /// write in between, its note would be cleared too, and a changed text could be trusted
+    /// with a count that is not its own.
     fn take_own(&self, texts: &Table<Text>) {
         if let Some(changes) = texts.noted(&self.watch) {
             changes.take(|_| {});
@@ -291,7 +301,7 @@ impl Tally {
         }
         let place = id.index() as usize;
         let entry = self.letters.get(place)?.as_ref()?;
-        (entry.id == id).then_some(entry.letters)
+        (entry.id == id).then_some(Fx::int(entry.letters))
     }
 }
 
@@ -310,10 +320,11 @@ fn count(kept: &mut Vec<Option<Entry>>, id: EntityId, text: &Text) -> Fx {
         kept.resize_with(place + 1, || None);
     }
     match kept[place] {
-        Some(entry) if entry.id == id => entry.letters,
+        Some(entry) if entry.id == id => Fx::int(entry.letters),
         _ => {
             let all = letters(&text.text);
-            kept[place] = Some(Entry { id, letters: all });
+            // `letters` always answers a whole number, so keeping it as an i32 loses nothing.
+            kept[place] = Some(Entry { id, letters: all.floor() });
             all
         }
     }
@@ -827,5 +838,56 @@ mod tests {
         write_on_reading_everything(&mut reference);
         assert_eq!(hash_of(&copy), hash_of(&reference));
         assert_eq!(tally.kept(&copy, id(0, 0)), Some(fx!(3)));
+    }
+
+    #[test]
+    fn a_follow_of_the_live_table_does_not_fool_the_tally() {
+        let mut texts = Table::new();
+        let mut tally = Tally::default();
+        texts.set(id(0, 0), Text { text: "aaa".to_owned(), speed: fx!(1), ..Text::default() });
+        texts.set(
+            id(1, 0),
+            Text { text: "{#ff5555}b{#}".to_owned(), speed: fx!(30), ..Text::default() },
+        );
+        write_on(&mut texts, &mut tally);
+        // What Before does every tick: another watch watches the live table, and the follower
+        // notes all of its own places.
+        let watch = Watch::default();
+        let mut follower = texts.clone();
+        follower.follow(&mut texts, &watch);
+        // The live table as the follower: all of its notes count for everybody, ours included,
+        // so everything kept may be wrong and is read again.
+        let mut other = texts.clone();
+        texts.follow(&mut other, &watch);
+        // Writing on gives the same as reading everything does, and what is kept is right.
+        let mut reference = texts.clone();
+        write_on(&mut texts, &mut tally);
+        write_on_reading_everything(&mut reference);
+        assert_eq!(hash_of(&texts), hash_of(&reference));
+        for (id, text) in texts.iter() {
+            assert_eq!(tally.kept(&texts, id), Some(letters(&text.text)), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_wholesale_clone_of_table_and_tally_reads_everything() {
+        // A copy of a world copies the table and the tally together. The copy begins without
+        // watchers and without what was kept, so it reads everything again.
+        let mut texts = Table::new();
+        let mut tally = Tally::default();
+        texts.set(id(0, 0), Text { text: "aaa".to_owned(), speed: fx!(1), ..Text::default() });
+        write_on(&mut texts, &mut tally);
+        assert_eq!(tally.kept(&texts, id(0, 0)), Some(fx!(3)));
+
+        let mut copy = texts.clone();
+        let mut copy_tally = tally.clone();
+        assert_eq!(copy_tally.kept(&copy, id(0, 0)), None);
+        let mut reference = copy.clone();
+        write_on(&mut copy, &mut copy_tally);
+        write_on_reading_everything(&mut reference);
+        assert_eq!(hash_of(&copy), hash_of(&reference));
+        assert_eq!(copy_tally.kept(&copy, id(0, 0)), Some(fx!(3)));
+        // The original is untouched.
+        assert_eq!(tally.kept(&texts, id(0, 0)), Some(fx!(3)));
     }
 }
