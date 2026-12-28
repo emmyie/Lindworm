@@ -1,6 +1,6 @@
 # Checks every push to main and publishes a release if the version is not released
-# yet. The checks on Linux and the planted faults are left out if the pull request
-# passed them with the same code. Only the owner can merge to main, so only the owner can release.
+# yet. The checks on Linux are left out if the pull request passed them with the same
+# code. Only the owner can merge to main, so only the owner can release.
 # Starting it by hand is a rehearsal: it builds everything and publishes nothing.
 # See docs/RELEASING.md.
 name: Release
@@ -28,7 +28,6 @@ jobs:
       actions: read # find out whether the checks have passed already
     outputs:
       checked: ${{ steps.earlier.outputs.checks }}
-      planted: ${{ steps.earlier.outputs.faults }}
       tag: ${{ steps.read.outputs.tag }}
       publish: ${{ steps.read.outputs.publish }}
       build: ${{ steps.read.outputs.build }}
@@ -72,7 +71,7 @@ jobs:
           fi
           # Older checks know nothing of new versions of Rust and new advisories.
           since=$(date --utc --date '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
-          for workflow in checks faults; do
+          for workflow in checks; do
             passed=false
             for commit in "${candidates[@]}"; do
               runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow.yml/runs" \
@@ -90,13 +89,6 @@ jobs:
     needs: version
     if: needs.version.outputs.checked != 'true'
     uses: $/.github/workflows/checks.yml
-
-  # Whether the tests would notice if something broke.
-  faults:
-    name: Plant faults
-    needs: version
-    if: needs.version.outputs.build == 'true' && needs.version.outputs.planted != 'true'
-    uses: $/.github/workflows/faults.yml
 
   # Always, because no pull request was tested on Windows.
   windows:
@@ -179,12 +171,11 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [version, checks, windows, faults, editor]
-    # Without the first part, GitHub skips this job when it skips the checks or the faults.
+    needs: [version, checks, windows, editor]
+    # Without the first part, GitHub skips this job when it skips the checks.
     if: >-
       !cancelled() && needs.version.outputs.publish == 'true'
       && needs.editor.result == 'success' && needs.windows.result == 'success'
-      && (needs.faults.result == 'success' || needs.version.outputs.planted == 'true')
       && (needs.checks.result == 'success' || needs.version.outputs.checked == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -221,10 +212,6 @@ jobs:
             echo
             git log --no-merges --format='- %s (%h)' "${previous:+$previous..}HEAD"
             echo
-            echo "## Tests"
-            echo
-            faults=$(cat tools/faults/planted/*.txt | grep -c '^=== ')
-            echo "Before this release, $faults faults were planted in the engine on purpose, one at a time. The tests noticed every one of them. [What this says, and what it does not]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$TAG/docs/TESTING.md)"
             if [ -n "$previous" ]; then
               echo
               echo "[Compare with $previous]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$TAG)"

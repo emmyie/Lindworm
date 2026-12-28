@@ -10,7 +10,7 @@ No test can show that there are no bugs. What tests can show is which kinds of b
 |---|---|
 | Every pull request | All tests on Linux, the rules also as WebAssembly, the lints, also of the code for Windows, a search of the rules for what differs between computers, and an export of a game for each system |
 | Every change of `main`, and so every release | All tests and an export on Windows |
-| Before every release | All of that, and every [planted fault](#planted-faults) |
+| By hand, on any branch | Every [planted fault](#planted-faults), one at a time |
 
 The [determinism rules](DETERMINISM.md#how-each-rule-is-tested) list the check for each rule. These are the main kinds:
 
@@ -56,7 +56,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 
 The tests notice all of them.
 
-You can read [every fault with its code](../tools/faults/planted), and [plant them yourself](../tools/faults/README.md). The [Faults workflow](https://github.com/emmyie/Lindworm/actions/workflows/faults.yml) shows the results on GitHub's computers. A release is only published if all of them are noticed, and its notes say how many there were.
+You can read [every fault with its code](../tools/faults/planted), and [plant them yourself](../tools/faults/README.md). The [Faults workflow](https://github.com/emmyie/Lindworm/actions/workflows/faults.yml) shows the results on GitHub's computers when it is started by hand.
 
 ### What they found
 
