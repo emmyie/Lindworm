@@ -660,3 +660,23 @@ fn a_tile_sized_box_falls_down_a_shaft_as_wide_as_it_is() {
     run(&mut world, 60);
     assert_close(world.place[id].position.y, fx!(1.5), fx!(0.01));
 }
+
+/// A removed map is remembered as widely as its whole chunks, but waking goes by the seal,
+/// and the seal hashes only tiles. One that sleeps by the empty cells of a map stays asleep
+/// when the map is gone: inside the room of its chunks, outside the area of its tiles.
+#[test]
+fn a_map_gone_wakes_no_one_by_its_empty_cells() {
+    let (mut world, map) = world(&["#"]);
+    // Far from the one tile at 0, 0, but inside the chunk it sits in (16 by 16 cells).
+    let far = loose(&mut world, Vec2::new(fx!(10), fx!(0.5)), Form::Box, vec2!(1, 1));
+    world.body[far].gravity = fx!(0);
+    run(&mut world, 120);
+    assert!(world.touches.is_asleep(far), "nothing happens, so it sleeps");
+    world.objects.remove(map);
+    run(&mut world, 30);
+    assert!(
+        world.touches.is_asleep(far),
+        "the empty cells hold no tile that its seal could miss"
+    );
+    assert_eq!(world.place[far].position, Vec2::new(fx!(10), fx!(0.5)), "it did not move");
+}
