@@ -15,7 +15,7 @@ use std::time::Instant;
 use lindworm_link::Scenery;
 use lindworm_player::{Blend, Fonts, Media, Pictures, fill_layers};
 use lindworm_world::{
-    Before, Body, Camera, Cell, Cells, Collider, Drawing, Entry, Form, Fx, Grid, Pad, Place,
+    Animation, Before, Body, Camera, Cell, Cells, Collider, Drawing, Form, Fx, Grid, Pad, Place,
     Project, Scene, Sheet, Sim, Sprite, Text, Tile, Tiles, Vec2, fx, vec2,
 };
 
@@ -38,10 +38,14 @@ struct Scenario {
     /// Sprites in a square around the camera, one unit and a fifth apart.
     sprites: u32,
     texts: u32,
-    /// Text entries that point at the texts, to measure looking up what is typed.
-    entries: u32,
     /// Distance between things, instead of the usual short spacing.
     spread: i32,
+    /// Sheets in the scene, with a.png last so that lookup walks them all.
+    sheets: u32,
+    /// Whether every sprite also has an animation that looks up its sheet each tick.
+    animations: bool,
+    /// Whether sprites use different sheets instead of sharing a.png.
+    distinct_pictures: bool,
     /// The side of a map in cells, or 0.
     map: i32,
     /// Whether each row of the map stands by itself.
@@ -62,8 +66,10 @@ const NOTHING: Scenario = Scenario {
     name: "",
     sprites: 0,
     texts: 0,
-    entries: 0,
     spread: 0,
+    sheets: 0,
+    animations: false,
+    distinct_pictures: false,
     map: 0,
     by_row: false,
     isometric: false,
@@ -73,22 +79,64 @@ const NOTHING: Scenario = Scenario {
     pan: 0,
 };
 
-const SCENARIOS: [Scenario; 17] = [
+const SCENARIOS: [Scenario; 22] = [
     Scenario { name: "objects-1k", sprites: 1_000, height: 45, ..NOTHING },
     Scenario { name: "objects-10k", sprites: 10_000, height: 135, ..NOTHING },
     Scenario { name: "objects-20k", sprites: 20_000, height: 190, ..NOTHING },
     Scenario { name: "objects-100k", sprites: 100_000, height: 420, ..NOTHING },
-    Scenario { name: "texts-10k", texts: 10_000, height: 135, ..NOTHING },
-    Scenario { name: "offscreen-texts-10k", texts: 10_000, spread: 100, height: 20, ..NOTHING },
-    Scenario { name: "entries-texts-10k", texts: 10_000, entries: 10_000, height: 135, ..NOTHING },
+    Scenario { name: "sheets-10k", sprites: 10_000, sheets: 10_000, height: 135, ..NOTHING },
+    Scenario { name: "single-sheet-10k", sprites: 1, sheets: 10_000, height: 135, ..NOTHING },
     Scenario {
-        name: "offscreen-entries-texts-10k",
-        texts: 10_000,
-        entries: 10_000,
+        name: "single-animated-sheet-10k",
+        sprites: 1,
+        sheets: 10_000,
+        animations: true,
+        height: 135,
+        ..NOTHING
+    },
+    Scenario {
+        name: "animated-sheets-10k",
+        sprites: 10_000,
+        sheets: 10_000,
+        animations: true,
+        height: 135,
+        ..NOTHING
+    },
+    Scenario {
+        name: "distinct-sheets-10k",
+        sprites: 10_000,
+        sheets: 10_000,
+        distinct_pictures: true,
+        height: 135,
+        ..NOTHING
+    },
+    Scenario {
+        name: "animated-distinct-sheets-10k",
+        sprites: 10_000,
+        sheets: 10_000,
+        animations: true,
+        distinct_pictures: true,
+        height: 135,
+        ..NOTHING
+    },
+    Scenario {
+        name: "offscreen-sheets-10k",
+        sprites: 10_000,
+        sheets: 10_000,
         spread: 100,
         height: 20,
         ..NOTHING
     },
+    Scenario {
+        name: "animated-offscreen-sheets-10k",
+        sprites: 10_000,
+        sheets: 10_000,
+        animations: true,
+        spread: 100,
+        height: 20,
+        ..NOTHING
+    },
+    Scenario { name: "texts-10k", texts: 10_000, height: 135, ..NOTHING },
     Scenario { name: "map-near-4096", map: 4096, by_row: true, ..NOTHING },
     Scenario { name: "map-far-4096", map: 4096, height: 4200, ..NOTHING },
     Scenario { name: "map-minimap-4096", map: 4096, by_row: true, minimap: true, ..NOTHING },
@@ -161,7 +209,6 @@ fn add_things(world: &mut World, scenario: Scenario) {
     } else {
         fx!(1.2)
     };
-    let mut texts = Vec::new();
     for number in 0..count {
         let id = world.objects.add("Thing");
         let [x, y] = [number % side, number / side].map(|at| at as i32 - side as i32 / 2);
@@ -169,26 +216,25 @@ fn add_things(world: &mut World, scenario: Scenario) {
         world.place.set(id, Place::at(at));
         if scenario.texts > 0 {
             world.text.set(id, Text { text: format!("No. {number}"), ..Text::default() });
-            texts.push(id);
             continue;
         }
         let size = vec2!(1, 1);
-        world.sprite.set(id, Sprite { picture: "a.png".into(), size, ..Sprite::default() });
+        let picture = if scenario.distinct_pictures && scenario.sheets > 1 {
+            format!("sheet-{}.png", number % (scenario.sheets - 1))
+        } else {
+            "a.png".to_owned()
+        };
+        world
+            .sprite
+            .set(id, Sprite { picture: picture.as_str().into(), size, ..Sprite::default() });
+        if scenario.animations {
+            world.animation.set(id, Animation::default());
+        }
         if scenario.bodies {
             let velocity = vec2!(1, 0.5);
             world.collider.set(id, Collider { form: Form::Round, ..Collider::default() });
             world.body.set(id, Body { velocity, gravity: Fx::ZERO, ..Body::default() });
         }
-    }
-    let side = scenario.entries.isqrt().max(1);
-    for number in 0..scenario.entries {
-        let id = world.objects.add("Entry");
-        let [x, y] = [number % side, number / side].map(|at| at as i32 - side as i32 / 2);
-        let at = Vec2::new(Fx::int(x) * spacing, Fx::int(y) * spacing);
-        world.place.set(id, Place::at(at));
-        let value_text = (!texts.is_empty()).then(|| texts[number as usize % texts.len()]);
-        let text = if number == 0 { "typed".into() } else { String::new() };
-        world.entry.set(id, Entry { text, value_text, ..Entry::default() });
     }
 }
 
@@ -262,6 +308,14 @@ fn measure(scenario: Scenario, pictures: &Pictures, fonts: &mut Fonts) {
     let mut scene = Scene::default();
     let grid = if scenario.isometric { Grid::Isometric } else { Grid::Square };
     scene.sheets.push(Sheet { columns: 4, grid, ..Sheet::new("t.png") });
+    for number in 0..scenario.sheets {
+        let name = if number + 1 == scenario.sheets {
+            "a.png".to_owned()
+        } else {
+            format!("sheet-{number}.png")
+        };
+        scene.sheets.push(Sheet::new(&name));
+    }
     let mut sim = Sim::<World>::new(1, &scene);
     sim.step(&[Pad::default()]);
     let mut before = Before::new(&mut sim);
