@@ -812,7 +812,6 @@ mod tests {
     use crate::themes::ThemeFiles;
     use crate::trial::Bench;
     use crate::view::{self, Around, pick};
-    use lindworm_world::Tile;
 
     /// The whole window with a map that is painted with one tile.
     struct Painter {

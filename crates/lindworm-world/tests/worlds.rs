@@ -3,7 +3,7 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Angle, Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Frames,
+    Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Frames,
     Fx, Game, GameSettings, Kind, Look, Pad, Place, Project, Scene, Shape, Sprite, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback, play};
@@ -35,17 +35,6 @@ struct Moth {
 
 #[derive(Component)]
 struct Spark;
-
-#[derive(Component)]
-struct Below {
-    #[default(-0.5)]
-    #[range(-12..=-0.25)]
-    depth: Fx,
-    #[default(-1, -2.5)]
-    at: Vec2,
-    #[default(-90)]
-    turn: Angle,
-}
 
 fn fly(world: &mut World) {
     for (id, moth) in world.moth.iter() {

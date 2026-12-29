@@ -506,6 +506,7 @@ pub fn count(number: usize, what: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::{fs, process};
 
     use super::*;
