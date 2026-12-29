@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Frames,
-    Fx, Game, GameSettings, Kind, Look, Pad, Place, Project, Scene, Shape, Sprite, Vec2, fx, vec2,
+    Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Frames, Fx,
+    Game, GameSettings, Kind, Look, Pad, Place, Project, Scene, Shape, Sprite, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback, play};
 

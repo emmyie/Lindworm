@@ -263,4 +263,3 @@ pub trait Themes {
     /// If it came with the editor, or if the system refuses.
     fn delete(&mut self) -> Result<(), String>;
 }
-

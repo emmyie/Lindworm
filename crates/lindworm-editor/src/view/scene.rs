@@ -1515,4 +1515,3 @@ mod tests {
         assert_eq!(workspace.document.next_redo(), None);
     }
 }
-

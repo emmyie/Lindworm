@@ -385,7 +385,6 @@ fn a_body_says_once_that_it_stops_at_the_edge() {
     assert_eq!([far, near].map(|id| world.place[id].position.x), [fx!(1000000000); 2]);
 }
 
-
 const PLAYGROUND: &str = "lindworm-scene 1
 
 object 00000001 Floor
