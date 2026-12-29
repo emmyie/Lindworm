@@ -143,7 +143,7 @@ pub fn move_range(world: &World, map: EntityId, from: Cell) -> Vec<(Cell, u32)> 
 }
 ```
 
-`world.cell_route(map, from, to, cost)` gives the cheapest way, without the first cell, or `None` if there is none. It looks among the tiles of the map and one cell around them, so paint all of the board.
+`world.cell_route(map, from, to, cost)` gives the cheapest way, without the first cell, or `None` if there is none. It looks among the tiles of the map, the cells it starts and ends in, and one cell around them, so paint all of the board.
 
 ## How quick it is
 
@@ -160,3 +160,4 @@ around it.
 - Jumping and falling work on maps of squares that are not turned, and without a map, but not on hexagons or diamonds. In a level with diamonds or hexagons, put the part that is seen from the side beside them.
 - In a game seen from the side, walkers do not step around each other.
 - A way bends around corners of cells, and is not always the very shortest. Where walls are scattered, it may be a few percent longer.
+- A way can lead through any cell that no solid tile or collider blocks, also outside the cells that a map has tiles in. To keep walkers inside a map, paint solid tiles around its edge or put colliders there. Unlike `world.cell_route` for turn-based games, the `Pathfinder` does not stop at the edge of a map.

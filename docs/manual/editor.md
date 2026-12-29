@@ -260,6 +260,8 @@ The cells of a map do not have to be squares. How they lie belongs to the pictur
 | **Hexagons in rows** | With a corner at the top. Every other row begins half a cell further right. | To the right and up |
 | **Hexagons in columns** | With a flat side at the top. Every other column begins half a cell further up. | To the right and up |
 
+In a map of diamonds, do not assume that cells with neighboring column and row numbers share a side: how the numbers lie depends on the grid. In **Isometric in rows**, for example, the cell (32, 20) shares sides with (32, 19), (32, 21), (31, 21) and (31, 19), while (33, 20) and (31, 20) in its own row touch it only at a corner. Paint roads and walls along the sides that cells actually share, and use `world.cells_beside` to ask the engine which cells those are.
+
 Everything else works as in any map, with a few differences:
 
 - **Solid.** A hexagon is solid as a whole, or a platform. In an isometric map, the forms lie flat on the ground.
