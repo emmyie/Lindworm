@@ -11,10 +11,24 @@ const FADE: f32 = 0.05;
 /// What is quieter than this cannot be heard, and gets no voice of its own:
 /// a world full of humming machines then costs only what can be heard.
 const SILENT: f32 = 0.001;
+/// Fewer voices than this are cheaper to look up by scanning than by sorting
+/// and halving. Measured with the fix-sound harness.
+const FEW_VOICES: usize = 32;
+/// Above this many entry comparisons, sorting what goes on is cheaper than
+/// scanning it once for every voice. Measured with the fix-sound harness.
+const SCAN_UP_TO: usize = 16384;
 
 /// Whether a sound is loud enough to be worth mixing.
 fn is_heard(volume: f32) -> bool {
     volume > SILENT
+}
+/// Whether two tones are the same down to the last bit, so that sending one
+/// again would change nothing. Bits, not `==`: -0.0 and 0.0 compare equal, but
+/// can make the mixer write different bits.
+fn same_tone(a: Tone, b: Tone) -> bool {
+    a.volume.to_bits() == b.volume.to_bits()
+        && a.pan.to_bits() == b.pan.to_bits()
+        && a.pitch.to_bits() == b.pitch.to_bits()
 }
 /// Rules can ask for any volume, but nobody should be hurt by it.
 const LOUDEST: f32 = 4.0;
@@ -42,6 +56,8 @@ pub struct SoundPlayer {
 struct Voice {
     file: String,
     number: u64,
+    /// What the loudspeakers were last told, so that the same tone is not sent again.
+    tone: Tone,
 }
 
 impl Default for SoundPlayer {
@@ -82,8 +98,9 @@ impl SoundPlayer {
         }
         self.volume = volume;
         let tone = self.tone(&AS_IT_IS);
-        if let (Some(voice), Some(speakers)) = (&self.sample, &mut self.speakers) {
+        if let (Some(voice), Some(speakers)) = (&mut self.sample, &mut self.speakers) {
             speakers.change(voice.number, tone);
+            voice.tone = tone;
         }
     }
 
@@ -116,10 +133,16 @@ impl SoundPlayer {
         }
         for going in &now.going {
             let tone = self.tone(&going.heard);
-            let number = self.going.get(&going.object).map(|voice| voice.number);
-            if let (Some(number), Some(speakers)) = (number, &mut self.speakers) {
+            let known = self.going.get(&going.object).map(|voice| (voice.number, voice.tone));
+            if let (Some((number, was)), Some(speakers)) = (known, &mut self.speakers) {
                 if is_heard(tone.volume) {
-                    speakers.change(number, tone);
+                    // The same tone again would change nothing, so it is not sent.
+                    if !same_tone(was, tone) {
+                        speakers.change(number, tone);
+                        if let Some(voice) = self.going.get_mut(&going.object) {
+                            voice.tone = tone;
+                        }
+                    }
                 } else {
                     // Out of earshot: it stops being mixed. If it comes near
                     // again, it starts where it would be by then.
@@ -174,11 +197,32 @@ impl SoundPlayer {
 
     fn end_what_is_over(&mut self, now: &Soundscape) {
         let Some(speakers) = &mut self.speakers else { return };
+        if self.going.is_empty() {
+            return;
+        }
+        // Scanning is cheaper with few voices to look up, or few entries to
+        // scan through; sorting and halving pays off otherwise.
+        if self.going.len() < FEW_VOICES || self.going.len() * now.going.len() <= SCAN_UP_TO {
+            self.going.retain(|object, voice| {
+                let goes_on = now
+                    .going
+                    .iter()
+                    .any(|going| going.object == *object && going.heard.file == voice.file);
+                if !goes_on {
+                    speakers.stop(voice.number, if object.is_none() { MUSIC_FADE } else { FADE });
+                }
+                goes_on
+            });
+            return;
+        }
+        // What goes on, sorted, so that each voice finds its place by halving
+        // instead of scanning. Two entries for one object are both in it, as
+        // they were in the scan; equal entries may be found in any order.
+        let mut continues: Vec<(Option<u64>, &str)> = Vec::with_capacity(now.going.len());
+        continues.extend(now.going.iter().map(|going| (going.object, going.heard.file.as_str())));
+        continues.sort();
         self.going.retain(|object, voice| {
-            let goes_on = now
-                .going
-                .iter()
-                .any(|going| going.object == *object && going.heard.file == voice.file);
+            let goes_on = continues.binary_search(&(*object, voice.file.as_str())).is_ok();
             if !goes_on {
                 speakers.stop(voice.number, if object.is_none() { MUSIC_FADE } else { FADE });
             }
@@ -193,7 +237,7 @@ impl SoundPlayer {
         let number = self.last_number;
         let tone = self.tone(heard);
         let is_started = self.speakers.as_mut()?.start(number, sound, tone, start);
-        is_started.then(|| Voice { file: heard.file.clone(), number })
+        is_started.then(|| Voice { file: heard.file.clone(), number, tone })
     }
 
     /// Stops everything. What still goes on starts again where it would be by then,
