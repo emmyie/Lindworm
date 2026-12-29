@@ -626,7 +626,10 @@ mod tests {
         look(&mut seen, [&start, &start], 100).expect("a picture");
         // One picture is made for two sims of the same tick, and kept for both.
         assert_eq!(seen[0].number, seen[1].number);
+        let first = seen[0].number;
         look(&mut seen, [&start, &next], 100).expect("a picture");
+        // Only the tick that is not seen yet is worked out, so one number passes.
+        assert_eq!(seen[1].number, first + 1);
         let shown = |seen: &[Seen]| seen.iter().map(|it| (it.tick, it.window)).collect::<Vec<_>>();
         assert_eq!(shown(&seen), [(0, 100), (1, 100)]);
 

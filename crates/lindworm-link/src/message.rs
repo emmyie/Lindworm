@@ -819,13 +819,25 @@ pub enum FieldKind {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::{Cell, Sheet, Tile};
+    use lindworm_world::{Cell, Grid, Sheet, Tile};
 
     use super::*;
 
     /// The cells of a map as a part of a message.
     #[derive(PartialEq, Debug, Serialize, Deserialize)]
     struct Sent(#[serde(with = "super::cells")] Cells);
+
+    /// A grid as a part of a message.
+    #[derive(PartialEq, Debug, Serialize, Deserialize)]
+    struct SentGrid(#[serde(with = "super::grid")] Grid);
+
+    #[test]
+    fn every_grid_is_sent_and_read_back() {
+        for grid in Grid::ALL {
+            let bytes = postcard::to_stdvec(&SentGrid(grid)).unwrap();
+            assert_eq!(postcard::from_bytes::<SentGrid>(&bytes).unwrap(), SentGrid(grid));
+        }
+    }
 
     #[test]
     fn a_map_is_sent_as_a_list_of_its_chunks() {
