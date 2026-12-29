@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use crate::gamepads::Gamepads;
 use crate::quality::Fill;
-use crate::{FrameTimes, Gamepad, PadButton, Quality};
+use crate::{FrameTimes, Gamepad, Quality};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::CursorIcon;
@@ -80,13 +80,13 @@ pub struct Controls {
 }
 
 impl Controls {
-    /// Keys are named by their place on a US keyboard, so WASD stays in the
-    /// same spot on every layout.
     /// Whether any key or button of the mouse is down.
     pub(crate) fn is_holding(&self) -> bool {
         !self.keys.is_empty() || !self.buttons.is_empty()
     }
 
+    /// Keys are named by their place on a US keyboard, so WASD stays in the
+    /// same spot on every layout.
     pub fn key(&self, key: KeyCode) -> bool {
         self.keys.contains(&key)
     }
@@ -132,11 +132,6 @@ impl Controls {
     /// Whether the button went down since the last frame.
     pub fn clicked(&self, button: MouseButton) -> bool {
         self.clicked.contains(&button)
-    }
-
-    /// Whether the button is down on any controller.
-    pub fn pad_button(&self, button: PadButton) -> bool {
-        self.gamepads.iter().any(|gamepad| gamepad.holds(button))
     }
 
     /// Reads the controllers. Systems also tell about them while another window has

@@ -188,7 +188,7 @@ impl Ui {
 }
 
 fn row_at(rows: &[Range<usize>], place: usize) -> usize {
-    rows.iter().rposition(|row| row.start <= place).unwrap_or(0)
+    rows.iter().rposition(|row| row.start <= place).expect("the first row starts at 0")
 }
 
 fn middle(rect: Rect, number: usize) -> f32 {

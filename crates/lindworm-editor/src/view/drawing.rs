@@ -86,7 +86,6 @@ pub fn icon_of(form: Form) -> Icon {
 
 /// The form of the shape of an object.
 pub fn form_of(object: &SceneObject) -> Option<Form> {
-    use lindworm_world::{FieldValue, Objects};
     let written = object.part("shape")?.field("form");
     let read = written.and_then(|text| Form::from_text(text, &Objects::new()));
     Some(read.unwrap_or_default())

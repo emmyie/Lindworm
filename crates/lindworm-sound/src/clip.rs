@@ -71,6 +71,9 @@ impl Clip {
 
     /// The loudest sample in each of `count` equal parts, from 0 to 1.
     pub fn peaks(self: &Arc<Clip>, count: usize) -> Vec<f32> {
+        if count == 0 {
+            return Vec::new();
+        }
         let mut peaks = vec![0f32; count];
         let mut frames = Frames::new(self.clone(), 0, false);
         for place in 0..self.length {

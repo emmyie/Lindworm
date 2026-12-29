@@ -581,7 +581,7 @@ fn a_second_player_comes_and_goes() {
         trial.step(two(Pad::default(), right));
     }
     assert!(place(&trial, 1).x > before[1].x + fx!(1), "player 2 walks");
-    assert!(place(&trial, 0).x < before[1].x + fx!(1), "player 1 does not");
+    assert!(place(&trial, 0).x < before[0].x + fx!(1), "player 1 does not");
 
     // The controller is gone. The game waits, and goes on without that player.
     trial.step(two(Pad::default(), Pad::lost()));

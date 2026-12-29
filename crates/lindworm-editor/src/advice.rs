@@ -6,10 +6,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use lindworm_link::number;
-use lindworm_world::{FarObjects, GameSettings, Scene, SceneObject, WhenFar};
+use lindworm_world::{FarObjects, GameSettings, Scene, SceneObject, TICKS_PER_SECOND, WhenFar};
 
 /// A tick is this long at most, in milliseconds, before the game falls behind.
-const LONGEST_TICK: f32 = 1000.0 / 60.0;
+const LONGEST_TICK: f32 = 1000.0 / TICKS_PER_SECOND as f32;
 /// Below this share of it, there is nothing to gain.
 const FLOOR: f32 = LONGEST_TICK / 4.0;
 /// Fewer things than this cost too little to matter.

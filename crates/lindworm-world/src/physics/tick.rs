@@ -28,6 +28,7 @@ use super::world::{Own, Tied, World};
 use super::{Moving, angle, sleep, steps, turn};
 use crate::blocks::{distance, moved};
 use crate::resting::Resting;
+use crate::think::some_of;
 use crate::{Body, Hinge, Log, Objects, Place, Rail, Rope};
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their
@@ -897,10 +898,6 @@ fn emptied<T>(mut list: Vec<T>) -> Vec<T> {
     list.shrink_to(4 * list.len());
     list.clear();
     list
-}
-
-fn some_of<T>(all: &[T], some: Range<u32>) -> impl Iterator<Item = &T> {
-    all.iter().skip(some.start as _).take(some.len())
 }
 
 /// Whether another part of the same two objects touched already, in about the same

@@ -292,16 +292,21 @@ fn show_size(ui: &mut Ui, id: Id, area: Rect, size: &mut [i32; 2]) {
     }
 }
 
-fn show_gravity(ui: &mut Ui, id: Id, area: Rect, gravity: &mut Fx) {
-    let text = crate::stage::decimal(lindworm_link::number(*gravity), 3);
+/// What a decimal number field comes to, if it was edited.
+fn show_decimal(ui: &mut Ui, id: Id, area: Rect, value: Fx) -> Option<Fx> {
+    let text = crate::stage::decimal(lindworm_link::number(value), 3);
     let field = NumberField { text: &text, ..NumberField::default() };
-    let new = match ui.number_field(id, area.inset(0.0, 2.0), field) {
+    match ui.number_field(id, area.inset(0.0, 2.0), field) {
         Some(NumberEdit::Typed(typed)) => Fx::parse(&typed.trim().replace(',', ".")),
         Some(NumberEdit::Steps(steps)) => {
-            Some(gravity.saturating_add(Fx::ratio(1, 2).saturating_mul(Fx::int(steps))))
+            Some(value.saturating_add(Fx::ratio(1, 2).saturating_mul(Fx::int(steps))))
         }
         _ => None,
-    };
+    }
+}
+
+fn show_gravity(ui: &mut Ui, id: Id, area: Rect, gravity: &mut Fx) {
+    let new = show_decimal(ui, id, area, *gravity);
     *gravity = new.unwrap_or(*gravity);
 }
 
@@ -343,15 +348,7 @@ fn choose<T: Copy + PartialEq>(
 }
 
 fn show_screens(ui: &mut Ui, id: Id, area: Rect, screens: &mut Fx) {
-    let text = crate::stage::decimal(lindworm_link::number(*screens), 3);
-    let field = NumberField { text: &text, ..NumberField::default() };
-    let new = match ui.number_field(id, area.inset(0.0, 2.0), field) {
-        Some(NumberEdit::Typed(typed)) => Fx::parse(&typed.trim().replace(',', ".")),
-        Some(NumberEdit::Steps(steps)) => {
-            Some(screens.saturating_add(Fx::ratio(1, 2).saturating_mul(Fx::int(steps))))
-        }
-        _ => None,
-    };
+    let new = show_decimal(ui, id, area, *screens);
     *screens = new.unwrap_or(*screens).max(Fx::ZERO);
 }
 

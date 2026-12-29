@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::layout::Layout;
 use super::load_beside;
 use crate::import::model::{
-    Pictures, Source, Tileset, color_with_alpha_first, list, number, text, whole,
+    Pictures, Source, Tileset, class_of, color_with_alpha_first, list, number, text, whole,
 };
 use crate::import::picture;
 
@@ -109,7 +109,7 @@ fn read(
     let mut animations = BTreeMap::new();
     for entry in tiles {
         let Some(id) = whole(entry, "id").and_then(|id| i32::try_from(id).ok()) else { continue };
-        let class = [text(entry, "type"), text(entry, "class")].concat();
+        let class = class_of(entry);
         if !class.is_empty() {
             classes.insert(id, class);
         }

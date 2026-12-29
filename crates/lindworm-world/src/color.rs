@@ -6,7 +6,6 @@ pub struct Color(pub [u8; 4]);
 
 impl Color {
     pub const WHITE: Color = Color::hex(0xFF_FF_FF);
-    pub const BLACK: Color = Color::hex(0);
 
     /// A color as it is written on the web, such as `0xFFDF9A`.
     pub const fn hex(rgb: u32) -> Color {

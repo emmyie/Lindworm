@@ -392,11 +392,18 @@ fn quietly(work: impl FnOnce()) {
             }
         }));
     });
+    // Puts the reporting back, also when the work panics.
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            HUSHED.fetch_sub(1, Ordering::Relaxed);
+            QUIET.set(false);
+        }
+    }
     QUIET.set(true);
     HUSHED.fetch_add(1, Ordering::Relaxed);
+    let _guard = Guard;
     work();
-    HUSHED.fetch_sub(1, Ordering::Relaxed);
-    QUIET.set(false);
 }
 
 #[cfg(test)]
@@ -450,5 +457,21 @@ mod tests {
         assert!(little == much && little.len() == 719, "{} and {}", little.len(), much.len());
         let held = |pads: &[Pads]| pads.iter().filter(|pads| **pads != Pads::default()).count();
         assert_eq!(held(&little), 1, "only the two keys are left");
+    }
+
+    // Wasm cannot catch a panic, so this test does not run there.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_panicking_work_is_not_left_quiet() {
+        let panicked = panic::catch_unwind(|| {
+            quietly(|| {
+                assert!(QUIET.get());
+                assert!(HUSHED.load(Ordering::Relaxed) >= 1);
+                panic!("x");
+            });
+        })
+        .is_err();
+        assert!(panicked);
+        assert!(!QUIET.get(), "the guard puts the reporting back");
     }
 }

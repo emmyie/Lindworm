@@ -299,7 +299,7 @@ impl Workspace {
             file.split_at(file.rfind('.').filter(|at| *at > 0).unwrap_or(file.len()));
         let numbered = (2..).map(|number| join(parent(path), &format!("{stem}_{number}{ending}")));
         let mut paths = std::iter::once(path.to_owned()).chain(numbered);
-        paths.find(is_free).unwrap_or_default()
+        paths.find(is_free).expect("the search only ends with a path")
     }
 
     // Files that move

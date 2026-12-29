@@ -440,6 +440,11 @@ fn focus_on_click(workspace: &mut Workspace, ui: &Ui, area: Rect, focus: Focus) 
     }
 }
 
+/// A row of a menu: an icon and a text.
+fn entry(icon: Icon, text: &str) -> Entry {
+    Entry { icon: Some(icon), text: text.to_owned(), ..Entry::default() }
+}
+
 fn entry_for(workspace: &Workspace, info: &ActionInfo) -> Entry {
     let is_on = actions::is_on(workspace, info.action);
     Entry {
@@ -462,11 +467,11 @@ fn action_menu(
     if !ui.is_open(id) {
         return None;
     }
-    let entry = |(action, separate): &(Action, bool)| Entry {
+    let action_entry = |(action, separate): &(Action, bool)| Entry {
         separate: *separate,
         ..entry_for(workspace, ActionInfo::of(*action))
     };
-    let entries: Vec<Entry> = list.iter().map(entry).collect();
+    let entries: Vec<Entry> = list.iter().map(action_entry).collect();
     ui.menu(id, anchor, &entries).map(|chosen| list[chosen].0)
 }
 

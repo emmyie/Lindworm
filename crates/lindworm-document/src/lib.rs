@@ -18,6 +18,4 @@ mod words;
 
 pub use change::Change;
 pub use document::{Document, NextStep};
-pub use file::{
-    Damaged, Files, Paths, SaveError, language_file, scene_file, sheet_file, table_file, write_file,
-};
+pub use file::{Damaged, Files, Paths, SaveError, scene_file, sheet_file, write_file};

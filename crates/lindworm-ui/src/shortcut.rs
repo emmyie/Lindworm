@@ -101,7 +101,7 @@ impl Shortcut {
                 let name = NAMES.iter().find(|(named, _)| *named == code);
                 text.push_str(name.map_or("?", |(_, name)| name));
             }
-            Cap::Printed(letter) => text.extend(large(letter)),
+            Cap::Printed(letter) => text.push(large(letter)),
         }
         text
     }
@@ -209,8 +209,8 @@ fn small(letter: char) -> char {
     single(letter, letter.to_lowercase())
 }
 
-fn large(letter: char) -> Option<char> {
-    Some(single(letter, letter.to_uppercase()))
+fn large(letter: char) -> char {
+    single(letter, letter.to_uppercase())
 }
 
 fn single(letter: char, mut other: impl Iterator<Item = char>) -> char {

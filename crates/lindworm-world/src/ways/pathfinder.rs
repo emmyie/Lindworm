@@ -18,6 +18,7 @@ use super::arcs::Profile;
 use super::lattice::Node;
 use super::search::{End, Found};
 use super::{Routing, Shape, View, Ways, ground_at};
+use crate::blocks::{distance, moved};
 use crate::physics::fine::Fine;
 use crate::{AnyTable, Choice, Component, Path, STEP};
 
@@ -825,7 +826,7 @@ fn step(
         lose_sight(view, at, radius, walk, tick);
     }
     let target = get(walk, walk.corner);
-    let way = target - at;
+    let way = distance(at, target);
     let far = way.length();
     let most = speed * STEP;
     let mut wanted = if far <= most {
@@ -839,10 +840,11 @@ fn step(
         // It stops pressing against the one that goes first.
         wanted = Vec2::ZERO;
     }
-    wanted += others.push;
+    wanted = moved(wanted, others.push);
     let walk = &mut walker.walk;
     // In a crowd that stands where it wants to go, it is as near as it gets.
-    let aim_is_near = at.is_within(stops_at + mover.radius * Fx::int(8), walk.aim);
+    let aim_is_near =
+        at.is_within(stops_at.saturating_add(mover.radius.saturating_mul(Fx::int(8))), walk.aim);
     if aim_is_near && others.is_beside_arrived {
         walk.phase = Phase::There;
         walk.pace = Vec2::ZERO;
@@ -853,8 +855,8 @@ fn step(
     // A body goes on from how fast it really is, so that a push by a rule or by what it
     // ran into shows, and wears off.
     let from = if mover.has_body { mover.velocity } else { walk.pace };
-    let change = wanted - from;
-    walk.pace = from + Vec2::new(change.x * grip, change.y * grip);
+    let change = distance(from, wanted);
+    walk.pace = moved(from, Vec2::new(change.x * grip, change.y * grip));
     // One that is pressed against another one jiggles and finds new places to walk to all
     // the time. Neither is progress: it has to come closer to the same place by a few ticks
     // of walking.
@@ -908,7 +910,7 @@ fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &A
         if other.id == mover.id || other.walker.others == Others::Passes {
             continue;
         }
-        let room = mover.radius + other.radius + Fx::ratio(1, 10);
+        let room = mover.radius.saturating_add(other.radius).saturating_add(Fx::ratio(1, 10));
         if !mover.at.is_within(room, other.at) {
             continue;
         }
@@ -917,7 +919,7 @@ fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &A
             continue;
         }
         if is_contest && !goes_first(mover, other) {
-            kept.waits_for = Some(other.at - mover.at);
+            kept.waits_for = Some(distance(mover.at, other.at));
             // One who waits does not give up.
             kept.is_crowded = true;
         }
@@ -929,7 +931,7 @@ fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &A
         let walk = &other.walker.walk;
         kept.is_crowded = true;
         kept.is_beside_arrived |= walk.phase == Phase::There && walk.aim.is_within(Fx::ONE, aim);
-        let away = mover.at - other.at;
+        let away = distance(other.at, mover.at);
         let far = away.length();
         // Two on the same spot go their own ways, by their numbers.
         let fallback = if mover.id.index() < other.id.index() {
@@ -938,11 +940,12 @@ fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &A
             Vec2::new(Fx::ONE, Fx::ZERO)
         };
         let direction = away.normalized_or(fallback);
-        let strength = (room - far).saturating_div(room) * speed * Fx::int(2);
-        kept.push += Vec2::new(direction.x * strength, direction.y * strength);
+        let taken = room.saturating_sub(far).saturating_div(room);
+        let strength = taken.saturating_mul(speed).saturating_mul(Fx::int(2));
+        kept.push = moved(kept.push, Vec2::new(direction.x * strength, direction.y * strength));
         // To its own right.
         let side = strength * Fx::ratio(1, 2);
-        kept.push += Vec2::new(-direction.y * side, direction.x * side);
+        kept.push = moved(kept.push, Vec2::new(-direction.y * side, direction.x * side));
     }
     kept
 }

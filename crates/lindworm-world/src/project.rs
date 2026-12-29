@@ -759,9 +759,10 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 ///
 /// `World` is a plain struct with one public table per component. Next to the
 /// components of the game it has `place`, `shape`, `sprite`, `animation`, `tiles`,
-/// `text`, `body`, `collider`, `hinge`, `camera`, `sound`, `lifetime`, `particles`, `tween`,
-/// `transition`, `drawing`, `backdrop`, `trail` and `line`, those of an interface, which are `overlay`, `pin`, `stack`, `pages`,
-/// `button`, `slider`, `picker`, `entry` and `bar`, and these fields:
+/// `text`, `body`, `collider`, `hinge`, `rail`, `rope`, `acoustics`, `camera`, `sound`,
+/// `lifetime`, `particles`, `tween`, `transition`, `drawing`, `backdrop`, `trail`, `line`,
+/// `far`, `pathfinder`, `follower` and `track`, those of an interface, which are `overlay`,
+/// `pin`, `stack`, `pages`, `button`, `slider`, `picker`, `entry` and `bar`, and these fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
 /// - `objects`: all objects with their names. Add and remove them here.

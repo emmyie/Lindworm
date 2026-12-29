@@ -46,6 +46,12 @@ fn an_ogg_file_sounds_like_what_it_was_made_from() {
 }
 
 #[test]
+fn asking_for_no_peaks_gives_none() {
+    let clip = Arc::new(Clip::read(TONE).unwrap());
+    assert!(clip.peaks(0).is_empty());
+}
+
+#[test]
 fn it_can_start_anywhere_and_repeat() {
     for first in [1, 100, 5000, 11_111, 23_999] {
         // Half a sample, so that rounding does not matter.

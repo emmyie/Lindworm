@@ -274,7 +274,7 @@ impl Settings {
     fn set_number(&mut self, name: &str, value: Fx) -> Option<()> {
         match name {
             "full_screen" => self.full_screen = value != Fx::ZERO,
-            "resolution" => self.resolution = value.floor().max(0),
+            "resolution" => self.resolution = value.floor().clamp(0, i16::MAX.into()),
             "vsync" => self.vsync = value != Fx::ZERO,
             "fps_cap" => self.fps_cap = value.floor().clamp(0, Settings::MOST_FPS),
             "smooth_edges" => self.smooth_edges = value != Fx::ZERO,

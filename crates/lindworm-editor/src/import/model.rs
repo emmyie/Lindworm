@@ -202,6 +202,16 @@ pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// The class of a tile or an object. Tiled called it `type` in old files and `class`
+/// in new ones; of the two, the first that is not empty wins.
+pub fn class_of(value: &Value) -> String {
+    [text(value, "type"), text(value, "class")]
+        .into_iter()
+        .find(|class| !class.is_empty())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 pub fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
@@ -220,4 +230,20 @@ pub fn color_with_alpha_first(text: &str) -> Option<[u8; 4]> {
 /// One color as much as another lets through.
 pub fn multiplied(one: [u8; 4], other: [u8; 4]) -> [u8; 4] {
     std::array::from_fn(|part| ((u16::from(one[part]) * u16::from(other[part]) + 127) / 255) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_class_is_type_or_class_whichever_is_not_empty() {
+        assert_eq!(class_of(&json!({})), "");
+        assert_eq!(class_of(&json!({"type": "old"})), "old");
+        assert_eq!(class_of(&json!({"class": "new"})), "new");
+        assert_eq!(class_of(&json!({"type": "old", "class": "new"})), "old");
+        assert_eq!(class_of(&json!({"type": "", "class": "new"})), "new");
+    }
 }

@@ -308,11 +308,12 @@ impl Workspace {
     /// Gives the translations of a text that is gone to another one, where it has none.
     pub fn give_words_to(&mut self, old: &str, new: &str) {
         self.change_languages("Use a translation for another text", None, |language| {
+            if state(language, new) != State::Missing {
+                return;
+            }
             let Some(mut translated) = language.texts.remove(old) else { return };
             translated.must_check = true;
-            if state(language, new) == State::Missing {
-                language.texts.insert(new.to_owned(), translated);
-            }
+            language.texts.insert(new.to_owned(), translated);
         });
     }
 
@@ -384,10 +385,12 @@ pub fn from_sheet(sheet: &str, all: &Scene) -> Result<(Vec<Language>, usize), St
     }
     let mut count = 0;
     for line in lines {
-        let Some(text) = line.get(place).filter(|text| !text.is_empty()) else { continue };
+        let text = line.get(place).map(|text| text.trim()).filter(|text| !text.is_empty());
+        let Some(text) = text else { continue };
         for (column, language) in &mut languages {
-            let words = line.get(*column).filter(|words| !words.trim().is_empty());
-            let old = language.texts.get(text).map(|translated| &translated.words);
+            let words = line.get(*column).map(|words| words.trim());
+            let words = words.filter(|words| !words.is_empty());
+            let old = language.texts.get(text).map(|translated| translated.words.as_str());
             if let Some(words) = words.filter(|words| Some(*words) != old) {
                 put(language, text, words);
                 count += 1;
@@ -552,6 +555,11 @@ object 00000001 Language
         assert_eq!(languages[0].texts["Off"].words, "Uit");
         assert_eq!((languages[1].code.as_str(), languages[1].texts.len()), ("fr", 1));
 
+        // A spreadsheet pads its cells with spaces, and they are trimmed away.
+        let (languages, count) = from_sheet("text\tnl\n Off \t Uit \n", &scene).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(languages[0].texts["Off"].words, "Uit");
+
         assert!(from_sheet("Play\tSpeel\n", &scene).is_err());
         assert!(from_sheet("text\tDutch words\nPlay\tSpeel\n", &scene).is_err());
     }
@@ -593,5 +601,12 @@ object 00000001 Language
         assert_eq!(state(&workspace.document.all().languages[0], "New"), State::Done);
         workspace.translate("nl", "New", "");
         assert_eq!(state(&workspace.document.all().languages[0], "New"), State::Missing);
+        // A target that already has words is left alone, and so is the giver.
+        workspace.translate("nl", "Old", "Oud");
+        workspace.translate("nl", "New", "Nieuw");
+        workspace.give_words_to("Old", "New");
+        let dutch = &workspace.document.all().languages[0];
+        assert_eq!(dutch.texts["Old"].words, "Oud");
+        assert_eq!(dutch.texts["New"].words, "Nieuw");
     }
 }

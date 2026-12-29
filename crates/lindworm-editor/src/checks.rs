@@ -576,17 +576,13 @@ impl Checked<'_> {
                 "In {problem}. Until it is repaired, {picture} has no frames and animations. \
                  If you cut the picture anew, that replaces the file."
             );
-            let goal = match self.exists(picture) {
+            let goal = match self.pictures.exists(picture) {
                 true => Goal::File(Asset::Picture, picture.clone()),
                 false => Goal::Nowhere,
             };
             Finding { is_error: true, goal, ..warning(text, details) }
         });
         damaged.collect()
-    }
-
-    fn exists(&self, picture: &str) -> bool {
-        self.pictures.exists(picture)
     }
 
     fn has(&self, asset: Asset, name: &str) -> bool {
@@ -632,7 +628,7 @@ impl Checked<'_> {
                 let is_known = sheet.is_some_and(|sheet| sheet.clip(name).is_some());
                 // They come back when the file is repaired.
                 let is_damaged = self.damaged.sheets.contains_key(picture);
-                if is_known || is_damaged || !self.exists(picture) {
+                if is_known || is_damaged || !self.pictures.exists(picture) {
                     continue;
                 }
                 let clips = sheet.into_iter().flat_map(|sheet| &sheet.clips);
@@ -760,7 +756,7 @@ impl Checked<'_> {
         let mut findings = Vec::new();
         for sheet in self.sheets {
             let picture = &sheet.picture;
-            if !self.exists(picture) {
+            if !self.pictures.exists(picture) {
                 let text = format!("{ANIMATIONS}/{picture}.frames belongs to no picture");
                 let details = format!(
                     "It says how {picture} is cut into frames. Bring the picture back, or remove \

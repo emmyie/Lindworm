@@ -607,7 +607,7 @@ mod grid {
 
     pub fn serialize<S: Serializer>(grid: &Grid, serializer: S) -> Result<S::Ok, S::Error> {
         let place = Grid::ALL.iter().position(|other| other == grid);
-        serializer.serialize_u8(place.unwrap_or(0) as u8)
+        serializer.serialize_u8(place.expect("every grid is in ALL") as u8)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Grid, D::Error> {
@@ -819,13 +819,34 @@ pub enum FieldKind {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::{Cell, Sheet, Tile};
+    use lindworm_world::{Cell, Grid, Sheet, Tile};
 
     use super::*;
 
     /// The cells of a map as a part of a message.
     #[derive(PartialEq, Debug, Serialize, Deserialize)]
     struct Sent(#[serde(with = "super::cells")] Cells);
+
+    /// A grid as a part of a message.
+    #[derive(PartialEq, Debug, Serialize, Deserialize)]
+    struct SentGrid(#[serde(with = "super::grid")] Grid);
+
+    #[test]
+    fn every_grid_is_sent_and_read_back() {
+        // All of them by name, and the same list as Grid::ALL.
+        let all = [
+            Grid::Square,
+            Grid::HexagonRows,
+            Grid::HexagonColumns,
+            Grid::Isometric,
+            Grid::IsometricRows,
+        ];
+        assert_eq!(all, Grid::ALL);
+        for grid in all {
+            let bytes = postcard::to_stdvec(&SentGrid(grid)).unwrap();
+            assert_eq!(postcard::from_bytes::<SentGrid>(&bytes).unwrap(), SentGrid(grid));
+        }
+    }
 
     #[test]
     fn a_map_is_sent_as_a_list_of_its_chunks() {

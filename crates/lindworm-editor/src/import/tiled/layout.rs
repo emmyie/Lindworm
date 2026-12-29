@@ -48,7 +48,7 @@ impl Layout {
         layout.first = match grid {
             // Our odd rows are the ones further right, and rows count upwards.
             Grid::HexagonRows | Grid::IsometricRows => {
-                let last = size[1] - 1;
+                let last = size[1].saturating_sub(1);
                 if (last.rem_euclid(2) == 1) == layout.shifted(0) { last } else { last + 1 }
             }
             // Our odd columns are higher. Those of Tiled that are shifted are lower.
@@ -90,9 +90,11 @@ impl Layout {
     pub fn cell(&self, x: i64, y: i64) -> Cell {
         let height = self.size[1];
         let [x, y] = match self.grid {
-            Grid::Square | Grid::Isometric => [x, height - 1 - y],
-            Grid::HexagonRows | Grid::IsometricRows => [x, self.first - y],
-            Grid::HexagonColumns => [x + self.first, height - 1 - y],
+            Grid::Square | Grid::Isometric => [x, height.saturating_sub(1).saturating_sub(y)],
+            Grid::HexagonRows | Grid::IsometricRows => [x, self.first.saturating_sub(y)],
+            Grid::HexagonColumns => {
+                [x.saturating_add(self.first), height.saturating_sub(1).saturating_sub(y)]
+            }
         };
         let within = |at: i64| at.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
         Cell::new(within(x), within(y))

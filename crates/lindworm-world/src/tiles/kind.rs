@@ -25,7 +25,6 @@ pub struct TileKind {
 pub struct Joints(pub u8);
 
 impl Joints {
-    pub const ALL: Joints = Joints(0xFF);
     /// How far to the right and up the cell of each bit is, clockwise from the one
     /// above.
     pub const PLACES: [[i32; 2]; 8] =
@@ -284,7 +283,7 @@ mod tests {
         let wall = TileKind { name: "wall".to_owned(), tiles: (0..16).map(tile).collect() };
         let water = TileKind {
             name: "water".to_owned(),
-            tiles: (20..24).map(|n| (n, Joints::ALL)).collect(),
+            tiles: (20..24).map(|n| (n, Joints::new(|_| true))).collect(),
         };
         Sheet { columns: 8, rows: 8, kinds: Vec::from([wall, water]), ..Sheet::new("land.png") }
     }

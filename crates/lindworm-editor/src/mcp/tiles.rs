@@ -224,16 +224,18 @@ fn about_grid(grid: Grid) -> &'static str {
 
 /// Four numbers, or null for tiles that do not stick out of their cells.
 pub fn ground_of(value: &Value) -> Result<Option<Ground>, String> {
+    let wrong =
+        || "ground is null or four numbers of pixels: left, bottom, width and height".to_owned();
     if value.is_null() {
         return Ok(None);
     }
-    let numbers: Vec<i64> =
-        value.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+    let mut numbers = Vec::new();
+    for entry in value.as_array().ok_or_else(wrong)? {
+        numbers.push(entry.as_i64().ok_or_else(wrong)?);
+    }
     let words: Vec<String> = numbers.iter().map(i64::to_string).collect();
     let ground = Ground::parse(&words.join(" "));
-    ground.map(Some).ok_or_else(|| {
-        "ground is null or four numbers of pixels: left, bottom, width and height".to_owned()
-    })
+    ground.map(Some).ok_or_else(wrong)
 }
 
 /// The reverse of [`paint_of`].
@@ -478,9 +480,14 @@ mod tests {
         sheet.ground = ground_of(&json!([0, -2, 32, 16])).unwrap();
         assert!(about_tiles(&sheet).starts_with(", grid hexagon-rows, ground 0 -2 32 16, kind"));
         assert_eq!(ground_of(&json!(null)), Ok(None));
-        for wrong in
-            [json!([1, 2, 3]), json!([0, 0, 0, 4]), json!("0 0 1 1"), json!([1, 2, 3, 4, 5])]
-        {
+        for wrong in [
+            json!([1, 2, 3]),
+            json!([0, 0, 0, 4]),
+            json!("0 0 1 1"),
+            json!([1, 2, 3, 4, 5]),
+            json!([0, -2, 32, 16, "junk"]),
+            json!([0, -2, 32, 16, 2.5]),
+        ] {
             assert!(ground_of(&wrong).is_err(), "{wrong}");
         }
         let fields = [("picture", "land.png"), ("cells", "0 0 12 13")];

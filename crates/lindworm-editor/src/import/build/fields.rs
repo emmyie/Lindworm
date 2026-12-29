@@ -150,9 +150,8 @@ fn set(object: &mut SceneObject, component: &str, field: &str, value: String) {
     if object.part(component).is_none() {
         object.parts.push(part(component, &[]));
     }
-    let Some(found) = object.parts.iter_mut().find(|part| part.component == component) else {
-        return;
-    };
+    let found = object.parts.iter_mut().find(|part| part.component == component);
+    let found = found.expect("the part was just added");
     match found.fields.iter_mut().find(|(name, _)| name == field) {
         Some((_, old)) => *old = value,
         None => put(found, field, value, "\u{0}"),

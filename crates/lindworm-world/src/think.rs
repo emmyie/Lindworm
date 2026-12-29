@@ -41,6 +41,6 @@ where
     ids.into_iter().zip(decided.into_iter().flatten()).collect()
 }
 
-fn some_of<T>(items: &[T], places: Range<u32>) -> impl Iterator<Item = &T> {
+pub(crate) fn some_of<T>(items: &[T], places: Range<u32>) -> impl Iterator<Item = &T> {
     items.iter().skip(places.start as _).take(places.len())
 }

@@ -21,8 +21,7 @@ mod process;
 mod serve;
 
 pub use describe::{
-    describe, describe_tables, exact_point, number, picture, picture_from, point, radians,
-    settings, soundscape, swarm, wish,
+    describe, exact_point, number, picture, picture_from, settings, soundscape, swarm, wish,
 };
 pub use hashes::{Hashes, TableHashes};
 pub use land::{RegionFiles, file_of, pack, region_files};

@@ -231,8 +231,10 @@ fn end_of_path(ui: &mut Ui, path: &Path, width: f32) -> String {
     let mut rest = full.as_str();
     let mut shown = full.clone();
     while ui.text_width(&shown, Style::Small) > width {
-        let Some(place) = rest[1..].find(['/', '\\']) else { break };
-        rest = &rest[place + 1..];
+        // Skip the first letter, then cut at the next folder sign.
+        let Some((first, _)) = rest.char_indices().nth(1) else { break };
+        let Some(place) = rest[first..].find(['/', '\\']) else { break };
+        rest = &rest[first + place..];
         shown = format!("\u{2026}{rest}");
     }
     shown

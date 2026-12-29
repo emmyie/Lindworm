@@ -79,7 +79,7 @@ impl Pads {
 
     /// What belongs to no player, or what somebody does who plays alone.
     pub fn first(&self) -> Pad {
-        self.0.first().copied().unwrap_or_default()
+        self.0.first().copied().expect("a list of pads is never empty")
     }
 
     /// The same, but this belongs to no player.
@@ -101,11 +101,6 @@ impl Pads {
     pub fn from_bits(bits: &[PadBits]) -> Pads {
         let pads: Vec<Pad> = bits.iter().map(|bits| Pad::from_bits(*bits)).collect();
         pads.as_slice().into()
-    }
-
-    /// See [`Pad::held_on`].
-    pub fn held_on(&self) -> Pads {
-        Pads(self.0.iter().map(|pad| pad.held_on()).collect())
     }
 
     /// See [`Pad::translated`].

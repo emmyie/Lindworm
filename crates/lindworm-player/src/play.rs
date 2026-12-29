@@ -204,20 +204,32 @@ fn title(name: &str, game: &GameSettings) -> String {
 
 /// Works out what these two ticks look like. That takes the longest of all with many
 /// particles, and each tick is needed for more than one frame. The pictures that are missing
-/// are made first, so that a panic in one leaves the old ones in place.
-fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) -> Result<(), String> {
+/// are made first, so that a panic in one leaves the old ones in place. Returns how many
+/// pictures were made.
+fn look<W: Project>(
+    seen: &mut Vec<Seen>,
+    ticks: [&Sim<W>; 2],
+    window: u16,
+) -> Result<usize, String> {
     let mut made: Vec<(u32, Seen)> = Vec::new();
     for sim in ticks {
         let is_it = |seen: &Seen| (seen.tick, seen.window) == (sim.tick(), window);
-        if !seen.iter().any(is_it) {
+        let is_made = |made: &(u32, Seen)| (made.0, made.1.window) == (sim.tick(), window);
+        if !seen.iter().any(is_it) && !made.iter().any(is_made) {
             made.push((sim.tick(), pictured(sim, window)?));
         }
     }
+    let count = made.len();
     // Nothing above can panic now; swap the old pictures for the new ones.
     let mut old = mem::take(seen);
     let mut made = made.into_iter();
     for sim in ticks {
         let is_it = |seen: &Seen| (seen.tick, seen.window) == (sim.tick(), window);
+        // Two sims of the same tick keep the one picture between them.
+        if let Some(place) = seen.iter().position(is_it) {
+            seen.push(seen[place].clone());
+            continue;
+        }
         match old.iter().position(is_it) {
             Some(place) => seen.push(old.remove(place)),
             None => {
@@ -226,7 +238,7 @@ fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) -> R
             }
         }
     }
-    Ok(())
+    Ok(count)
 }
 
 /// Somebody switched the window between full screen and not, which the rules have to hear of
@@ -617,8 +629,13 @@ mod tests {
         let mut next = start.clone();
         next.step(&[Pad::default()]);
         let mut seen = Vec::new();
-        look(&mut seen, [&start, &start], 100).expect("a picture");
-        look(&mut seen, [&start, &next], 100).expect("a picture");
+        let made = look(&mut seen, [&start, &start], 100).expect("a picture");
+        // One picture is made for two sims of the same tick, and kept for both.
+        assert_eq!(made, 1);
+        assert_eq!(seen[0].number, seen[1].number);
+        let made = look(&mut seen, [&start, &next], 100).expect("a picture");
+        // Only the tick that is not seen yet is worked out.
+        assert_eq!(made, 1);
         let shown = |seen: &[Seen]| seen.iter().map(|it| (it.tick, it.window)).collect::<Vec<_>>();
         assert_eq!(shown(&seen), [(0, 100), (1, 100)]);
 
@@ -626,14 +643,22 @@ mod tests {
         let mark = |seen: &mut Vec<Seen>| seen[1].views[0].background = [1, 2, 3, 4];
         let is_marked = |seen: &Seen| seen.views[0].background == [1, 2, 3, 4];
         mark(&mut seen);
-        look(&mut seen, [&start, &next], 100).expect("a picture");
+        let made = look(&mut seen, [&start, &next], 100).expect("a picture");
+        assert_eq!(made, 0, "both ticks are already seen");
         assert!(is_marked(&seen[1]), "nothing changed");
         let mut last = next.clone();
         last.step(&[Pad::default()]);
-        look(&mut seen, [&next, &last], 100).expect("a picture");
+        let made = look(&mut seen, [&next, &last], 100).expect("a picture");
+        assert_eq!(made, 1);
         assert!(is_marked(&seen[0]) && !is_marked(&seen[1]), "the last one is now the one before");
-        look(&mut seen, [&next, &last], 200).expect("a picture");
+        let made = look(&mut seen, [&next, &last], 200).expect("a picture");
+        assert_eq!(made, 2, "a window of another shape needs both pictures anew");
         assert!(!is_marked(&seen[0]), "a window of another shape shows something else");
         assert_eq!(shown(&seen), [(1, 200), (2, 200)]);
+        // Two sims of one tick share the picture that there is, and none is made anew.
+        let made = look(&mut seen, [&last, &last], 200).expect("a picture");
+        assert_eq!(made, 0);
+        assert_eq!(shown(&seen), [(2, 200), (2, 200)]);
+        assert_eq!(seen[0].number, seen[1].number);
     }
 }

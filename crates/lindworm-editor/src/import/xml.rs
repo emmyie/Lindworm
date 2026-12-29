@@ -17,7 +17,7 @@ struct Element {
 /// Turns a `.tmx`, `.tsx` or `.tx` file into what the same file is as JSON.
 pub fn to_json(text: &str) -> Result<Value, String> {
     let root = parse(text)?;
-    undamaged(&root)?;
+    undamaged(&root, None)?;
     match root.name.as_str() {
         "map" => Ok(map(&root)),
         "tileset" => Ok(tileset(&root)),
@@ -29,9 +29,14 @@ pub fn to_json(text: &str) -> Result<Value, String> {
 /// The numbers that become tiles or shapes must be numbers. A damaged one would be read as
 /// zero below, and the map would be imported with holes where the damage was, so it is
 /// refused here instead.
-fn undamaged(element: &Element) -> Result<(), String> {
+fn undamaged(element: &Element, inherited: Option<&str>) -> Result<(), String> {
+    // A chunk has no encoding of its own: it is read with the one of the data around it.
+    let encoding = match element.name.as_str() {
+        "data" => element.get("encoding"),
+        _ => inherited,
+    };
     match element.name.as_str() {
-        "data" | "chunk" if element.get("encoding") == Some("csv") => {
+        "data" | "chunk" if encoding == Some("csv") => {
             let words = element.text.split(',').map(str::trim).filter(|word| !word.is_empty());
             for word in words {
                 word.parse::<u32>().map_err(|_| format!("`{word}` is no tile of a layer"))?;
@@ -59,7 +64,7 @@ fn undamaged(element: &Element) -> Result<(), String> {
         _ => {}
     }
     for child in &element.children {
-        undamaged(child)?;
+        undamaged(child, encoding)?;
     }
     Ok(())
 }

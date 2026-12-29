@@ -259,11 +259,6 @@ impl Regions {
         self.level.is_some()
     }
 
-    /// Those that are there, in their order.
-    pub fn active(&self) -> &[RegionKey] {
-        &self.active
-    }
-
     /// The same state, with nothing that could be worked out again.
     #[doc(hidden)]
     pub fn rebuilt(&self) -> Regions {
