@@ -17,7 +17,7 @@ use super::area::Area;
 use super::fine::{Fine, Fine2};
 use super::hung;
 use super::joint::{self, Limit, Motor, Pin};
-use super::list::{List, Marks};
+use super::list::{List, Marks, at};
 use super::map::Map;
 use super::parts::{Owner, Spread, Tiling, each_part, still_parts};
 use super::rope::{Cord, End, Line, Of};
@@ -175,9 +175,16 @@ pub fn advance(mut moving: Moving) {
     tick.take_exact();
     tick.take_touches();
     let mut tick = tick.write_back(moving.log);
+    // The holds that the pins were made from, before waking adds more and sorts them, so that
+    // fall_asleep can match them up by position.
+    let pin_holds = core::mem::take(&mut tick.touches.holds);
     tick.wake_touched();
     if let Some(groups) = groups {
-        sleep::fall_asleep(&mut tick, groups, moving.resting);
+        sleep::fall_asleep(&mut tick, groups, moving.resting, pin_holds);
+    } else {
+        // Nothing falls asleep, so the holds go on as they were, after what waking added.
+        tick.touches.holds.extend(pin_holds);
+        tick.touches.holds.sort_by_key(|hold| (hold.object, hold.kind));
     }
     tick.forget_movers();
     let Tick { world, touches, mut known, .. } = tick;
@@ -677,12 +684,14 @@ impl Tick {
 
     /// Takes off what had to hold more than it can bear.
     fn break_off(&mut self) {
-        let loads: Vec<(EntityId, HoldKind, Fine)> = self
-            .touches
-            .holds
-            .iter()
-            .zip(self.solver.pins.iter())
-            .map(|(hold, pin)| (hold.object, hold.kind, pin.load))
+        let count = self.solver.pins.count();
+        debug_assert!(u32::try_from(self.touches.holds.len()).unwrap_or(u32::MAX) == count);
+        let loads: Vec<(EntityId, HoldKind, Fine)> = (0..count)
+            .map(|i| {
+                let hold = at(&self.touches.holds, i).expect("holds and pins have equal length");
+                let pin = &self.solver.pins[i];
+                (hold.object, hold.kind, pin.load)
+            })
             .collect();
         for (object, kind, load) in loads {
             let is_broken = match kind {
@@ -718,11 +727,21 @@ impl Tick {
         (self.solver, touches.grips) =
             steps::advance(take(&mut self.solver), take(&mut touches.grips));
         touches.holds = holds;
-        for (hold, pin) in touches.holds.iter_mut().zip(self.solver.pins.iter()) {
-            hold.push = pin.push;
-            let driven = pin.motor.as_ref().map_or(Fine::ZERO, |motor| motor.push);
-            let [low, high] = pin.limit.as_ref().map_or([Fine::ZERO; 2], |limit| limit.pushes);
-            hold.others = [driven, low, high];
+        let count = self.solver.pins.count();
+        debug_assert!(u32::try_from(touches.holds.len()).unwrap_or(u32::MAX) == count);
+        // What each hold takes from its pin, collected first so that holds can be
+        // changed while the pins are read.
+        let from_pins: Vec<(Fine2, Fine, [Fine; 2])> = (0..count)
+            .map(|i| {
+                let pin = &self.solver.pins[i];
+                let driven = pin.motor.as_ref().map_or(Fine::ZERO, |motor| motor.push);
+                let pushes = pin.limit.as_ref().map_or([Fine::ZERO; 2], |limit| limit.pushes);
+                (pin.push, driven, pushes)
+            })
+            .collect();
+        for (hold, (push, driven, pushes)) in touches.holds.iter_mut().zip(from_pins) {
+            hold.push = push;
+            hold.others = [driven, pushes[0], pushes[1]];
         }
         self.break_off();
         self.keep_ropes();
@@ -895,7 +914,8 @@ impl Formed {
 
 /// Takes everything out of a list, but keeps its memory for as much again.
 fn emptied<T>(mut list: Vec<T>) -> Vec<T> {
-    list.shrink_to(4 * list.len());
+    // Keep at least some memory, so that an empty list does not shrink to nothing.
+    list.shrink_to((4 * list.len()).max(64));
     list.clear();
     list
 }

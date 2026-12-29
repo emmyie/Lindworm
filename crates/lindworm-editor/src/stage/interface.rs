@@ -128,9 +128,9 @@ impl Stage {
         };
         let places = objects.map(|object| position(object).unwrap_or_default());
         let end = if columns <= 0 {
-            [places.map(|[x, _]| x + FAR).fold(0.0, f64::max), 0.0]
+            [places.map(|[x, _]| x + FAR).reduce(f64::max).unwrap_or_default(), 0.0]
         } else {
-            [0.0, places.map(|[_, y]| y - FAR).fold(0.0, f64::min)]
+            [0.0, places.map(|[_, y]| y - FAR).reduce(f64::min).unwrap_or_default()]
         };
         Some(end)
     }

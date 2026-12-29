@@ -126,7 +126,7 @@ impl Changes {
                 bits(64 * word, places).for_each(&mut found);
             }
         }
-        !(self.is_all.load(Relaxed) && self.is_all.swap(false, Relaxed))
+        !(self.is_all.load(Relaxed) | self.is_all.swap(false, Relaxed))
     }
 }
 
@@ -270,6 +270,8 @@ impl<T> Pool<T> {
         }
         // The last one is used first.
         self.free.extend((start as u32..self.slots.len() as u32).rev());
+        // Any place may have another generation or be free now.
+        self.watched.note_all();
     }
 
     /// The same pool with nothing in it that only saves time, for a check of such

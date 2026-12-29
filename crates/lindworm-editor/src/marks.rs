@@ -31,7 +31,14 @@ impl Marks {
         let mut marks = Marks { file, scene: MAIN.to_owned(), ..Marks::default() };
         // Older editors only knew the main scene.
         let mut scene = MAIN;
-        let text = fs::read_to_string(&marks.file).unwrap_or_default();
+        let text = match fs::read_to_string(&marks.file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => {
+                eprintln!("Cannot read {}: {error}", marks.file.display());
+                String::new()
+            }
+        };
         for line in text.lines() {
             let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
             let set = match word {

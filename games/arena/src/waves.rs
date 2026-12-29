@@ -42,10 +42,21 @@ pub fn update(world: &mut World) {
             continue;
         }
         if waves.waiting > 0 {
-            let swarm = &swarms[&waves.list[waves.number as usize - 1]];
-            waves.waiting -= 1;
-            waves.countdown.start(swarm.gap);
-            open_a_gate(world, swarm.haste);
+            let number = waves.number;
+            let index = usize::try_from(number - 1).ok();
+            let row = index.and_then(|index| waves.list.get(index));
+            let swarm = row.and_then(|row| swarms.get(row.name()));
+            let Some(swarm) = swarm else {
+                world.log.write(format!("Wave {number} has no swarm to send"));
+                continue;
+            };
+            let (gap, haste) = (swarm.gap, swarm.haste);
+            // Only a chaser that came through a gate is one less to wait for.
+            if open_a_gate(world, haste) {
+                let waves = &mut world.waves[id];
+                waves.waiting -= 1;
+                waves.countdown.start(gap);
+            }
         } else if world.chaser.ids().is_empty() && waves.number < waves.count() {
             let chasers = swarms[&waves.list[waves.number as usize]].chasers;
             waves.number += 1;
@@ -60,10 +71,11 @@ pub fn update(world: &mut World) {
     }
 }
 
-fn open_a_gate(world: &mut World, haste: Fx) {
+/// Opens a gate and sends a chaser through it. Whether one came out.
+fn open_a_gate(world: &mut World, haste: Fx) -> bool {
     let gates = world.gate.ids();
     if gates.is_empty() {
-        return;
+        return false;
     }
     let gate = gates[world.random.below(gates.len() as u32) as usize];
     let mut scatter = || world.random.between(fx!(-1), fx!(1));
@@ -74,6 +86,7 @@ fn open_a_gate(world: &mut World, haste: Fx) {
     world.chaser[chaser].speed = speed;
     // Fast ones hop faster as well.
     world.animation[chaser].speed = speed / fx!(4);
+    true
 }
 
 /// Whether every chaser of the last wave is gone.

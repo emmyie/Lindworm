@@ -38,6 +38,7 @@ pub(crate) struct Fill {
 impl Fill {
     pub fn new(quality: &Quality, window: [u32; 2]) -> Fill {
         let ([width, height], rows) = (window, quality.rows);
+        assert!(height > 0, "a window that is shown has a height");
         if rows == 0 || rows >= height {
             return Fill { size: window, area: [0, 0, width, height] };
         }

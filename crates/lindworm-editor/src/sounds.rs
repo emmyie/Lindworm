@@ -201,7 +201,7 @@ pub mod tests {
         let before = bench.state();
         bench.workspace.rename_file("sounds/big/bell.wav", "gong").unwrap();
         assert_eq!(file_of(&bench.workspace), "big/gong.wav");
-        assert!(bench.workspace.code_text("ring.rs").contains("\"big/gong.wav\""));
+        assert!(bench.workspace.code_text("ring.rs").unwrap().contains("\"big/gong.wav\""));
         assert!(bench.workspace.findings().is_empty());
         bench.workspace.save();
         bench.check_undo(&before);

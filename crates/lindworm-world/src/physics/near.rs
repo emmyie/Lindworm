@@ -43,8 +43,8 @@ fn look_at<'a>(
         let way = point - middle.position.into();
         let far = way.x.abs().max(way.y.abs());
         // Most are far away, which is quick to find out. The index leaves out the same ones.
-        if far > radius + reach_at_most(collider, &place) || far > radius + reach(collider, &place)
-        {
+        // reach_at_most is at least reach, so checking reach alone is enough.
+        if far > radius + reach(collider, &place) {
             continue;
         }
         let distance = match simple(collider, &middle) {

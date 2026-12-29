@@ -232,6 +232,13 @@ impl MapShape {
     /// The cells whose middles are from `low` up to but not including `high`, row by row.
     fn cells(&self, low: Vec2, high: Vec2) -> Vec<(Cell, Vec2)> {
         let [lowest, highest] = box_of(self.grid, &self.place, self.size, [low, high]);
+        // A bound on the work, so that a huge bounding box cannot fill memory.
+        const MOST_CELLS: i64 = 1_000_000;
+        let wide = i64::from(highest.x) - i64::from(lowest.x) + 1;
+        let tall = i64::from(highest.y) - i64::from(lowest.y) + 1;
+        if wide.saturating_mul(tall) > MOST_CELLS {
+            return Vec::new();
+        }
         let mut cells = Vec::new();
         for y in lowest.y..=highest.y {
             for x in lowest.x..=highest.x {

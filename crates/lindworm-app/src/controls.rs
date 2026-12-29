@@ -199,6 +199,7 @@ impl Controls {
     /// of the picture, so that another click does the same again. A program that has the
     /// mouse for itself also wants to go on pointing at the same spot.
     pub(crate) fn resize(&mut self, from: [u32; 2], to: [u32; 2], is_place_lost: bool) {
+        assert!(from[0] > 0 && from[1] > 0, "a window that was shown has a size");
         if !(is_place_lost || self.has_mouse) {
             return;
         }

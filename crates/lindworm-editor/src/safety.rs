@@ -76,7 +76,15 @@ impl SafetyCopy {
     /// Where the newest copy is. The editor may have stopped just while it
     /// replaced it.
     fn last(&self) -> PathBuf {
-        if self.folder.exists() { self.folder.clone() } else { self.old() }
+        let new = self.folder.with_extension("new");
+        let has_files = fs::read_dir(&new).is_ok_and(|mut entries| entries.next().is_some());
+        if has_files {
+            new
+        } else if self.folder.exists() {
+            self.folder.clone()
+        } else {
+            self.old()
+        }
     }
 
     /// Moves a copy that cannot be read out of the way, so that no later one takes
@@ -148,6 +156,7 @@ impl SafetyCopy {
     pub fn clear(&mut self) {
         let _ = remove(&self.folder);
         let _ = remove(&self.old());
+        let _ = remove(&self.folder.with_extension("new"));
         self.written = Some(Unsaved::default());
     }
 }

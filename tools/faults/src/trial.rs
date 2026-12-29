@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 use std::time::Instant;
 use std::{fs, io};
 
-use crate::fault::{Fault, Notice};
+use crate::fault::{Edit, Fault, Notice};
 
 /// For how many seconds a test may run. A fault can make one wait forever.
 const LIMIT: &str = "900";
@@ -78,15 +78,17 @@ impl Trial {
         let mut before = Vec::new();
         for edit in &fault.edits {
             let file = self.copy.join(&edit.file);
-            let text = fs::read_to_string(&file)?;
-            match edit.plant(&text) {
-                Ok(planted) => fs::write(&file, planted)?,
-                Err(problem) => {
+            match plant_one(&file, edit, &mut before) {
+                Ok(Ok(())) => {}
+                Ok(Err(problem)) => {
                     put_back(before)?;
                     return Ok(Outcome::Unclear(problem));
                 }
+                Err(error) => {
+                    put_back(before)?;
+                    return Err(error);
+                }
             }
-            before.push((file, text));
         }
         let outcome = self.ask(&fault.notice);
         put_back(before)?;
@@ -97,7 +99,10 @@ impl Trial {
     fn ask(&self, notice: &Notice) -> io::Result<Outcome> {
         let (place, name) = match notice {
             Notice::Script(script) => {
-                let output = Command::new("bash").arg(script).current_dir(&self.copy).output()?;
+                let output = Command::new("timeout")
+                    .args([LIMIT, "bash", script])
+                    .current_dir(&self.copy)
+                    .output()?;
                 let is_fine = output.status.success();
                 return Ok(if is_fine { Outcome::Missed } else { Outcome::Noticed });
             }
@@ -159,6 +164,22 @@ impl Drop for Trial {
     /// Git would go on listing the copy otherwise.
     fn drop(&mut self) {
         let _ = git(&self.root, &["worktree", "remove", "--force"], &self.copy);
+    }
+}
+
+/// Plants one edit in its file. The old text goes into `before` whatever
+/// happens, so that every way out of [`Trial::plant`] puts the files back.
+fn plant_one(
+    file: &Path,
+    edit: &Edit,
+    before: &mut Vec<(PathBuf, String)>,
+) -> io::Result<Result<(), String>> {
+    let text = fs::read_to_string(file)?;
+    let planted = edit.plant(&text);
+    before.push((file.to_owned(), text));
+    match planted {
+        Ok(planted) => fs::write(file, planted).map(Ok),
+        Err(problem) => Ok(Err(problem)),
     }
 }
 

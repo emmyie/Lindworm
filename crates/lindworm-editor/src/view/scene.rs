@@ -204,8 +204,9 @@ impl SceneView {
     pub fn grid_step(&self) -> f64 {
         let tens = std::iter::successors(Some(1.0), |ten| Some(ten * 10.0));
         let coarse = tens.flat_map(|ten| [ten, ten * 2.0, ten * 5.0]);
-        let mut steps = [0.1, 0.25, 0.5].into_iter().chain(coarse);
-        steps.find(|step| step * self.zoom >= 12.0).expect("the steps have no end")
+        let steps = [0.1, 0.25, 0.5].into_iter().chain(coarse);
+        // Bound the search: a zoom that is not positive and finite would otherwise search forever.
+        steps.take(64).find(|step| step * self.zoom >= 12.0).unwrap_or(1e12)
     }
 
     pub fn to_world(&self, area: Rect, point: [f32; 2]) -> At {

@@ -82,6 +82,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         ui.fill(area, ui.theme.window);
         return show_not_running(workspace, ui, area);
     };
+    if views.is_empty() {
+        ui.fill(area, ui.theme.window);
+        return show_not_running(workspace, ui, area);
+    }
     for view in &mut views {
         workspace.keys.fill_in(view);
         workspace.fonts.loaded.measure(view, &workspace.pictures.loaded);

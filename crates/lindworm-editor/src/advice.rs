@@ -170,7 +170,14 @@ pub struct Dismissed {
 
 impl Dismissed {
     pub fn open(file: PathBuf) -> Dismissed {
-        let text = fs::read_to_string(&file).unwrap_or_default();
+        let text = match fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => {
+                eprintln!("Cannot read {}: {error}", file.display());
+                String::new()
+            }
+        };
         Dismissed { file, ids: text.lines().map(str::to_owned).collect() }
     }
 

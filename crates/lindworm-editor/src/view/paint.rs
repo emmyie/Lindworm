@@ -84,7 +84,7 @@ pub fn bounds(scenery: &Scenery, item: &Drawn) -> Bounds {
         return around_tiles(scenery, item, map);
     }
     if let DrawnLook::Ribbon { bends, .. } = &item.look {
-        return around_bends(scenery, bends);
+        return around_bends(scenery, item, bends);
     }
     if let DrawnLook::Text(words) = &item.look
         && let Some(area) = words.area
@@ -100,7 +100,11 @@ fn place_of(scenery: &Scenery, item: &Drawn, center: [f32; 2]) -> Bounds {
 }
 
 /// A box around a ribbon.
-fn around_bends(scenery: &Scenery, bends: &[BendInfo]) -> Bounds {
+fn around_bends(scenery: &Scenery, item: &Drawn, bends: &[BendInfo]) -> Bounds {
+    if bends.is_empty() {
+        // A ribbon without bends is still where its item is.
+        return place_of(scenery, item, item.center);
+    }
     let side = |axis: usize, way: f32| {
         bends.iter().map(move |bend| bend.at[axis] * way + bend.half).fold(f32::MIN, f32::max) * way
     };

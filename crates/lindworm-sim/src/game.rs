@@ -119,7 +119,7 @@ impl<G: Game> Sim<G> {
             before_system(system.name);
             (system.run)(&mut self.game, &tick);
         }
-        self.tick += 1;
+        self.tick = self.tick.wrapping_add(1);
     }
 
     /// The same game with its state [rebuilt](Game::rebuilt).

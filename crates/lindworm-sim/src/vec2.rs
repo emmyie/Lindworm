@@ -37,6 +37,10 @@ impl Vec2 {
     }
 
     /// Length, rounded down.
+    ///
+    /// # Panics
+    ///
+    /// If the vector is longer than [`Fx::MAX`], because its length does not fit in an [`Fx`].
     #[track_caller]
     pub fn length(self) -> Fx {
         let square = self.length_squared();
@@ -50,10 +54,13 @@ impl Vec2 {
     }
 
     /// True if the two points are at most `distance` apart.
-    #[track_caller]
     pub fn is_within(self, distance: Fx, other: Vec2) -> bool {
         let distance = u128::from(distance.raw().unsigned_abs());
-        (self - other).length_squared() <= distance * distance
+        // The difference can overflow Fx, so compare in 128 bits on the raw values.
+        let dx = i128::from(self.x.raw()) - i128::from(other.x.raw());
+        let dy = i128::from(self.y.raw()) - i128::from(other.y.raw());
+        let squared = (dx * dx + dy * dy) as u128;
+        squared <= distance * distance
     }
 
     /// The same direction with length 1, or `fallback` for a zero vector.

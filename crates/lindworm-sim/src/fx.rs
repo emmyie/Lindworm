@@ -74,6 +74,11 @@ impl Fx {
         Fx(raw)
     }
 
+    /// The same number without a sign.
+    ///
+    /// # Panics
+    ///
+    /// If the number is [`Fx::MIN`], because `-Fx::MIN` is too large to fit.
     #[track_caller]
     pub fn abs(self) -> Fx {
         if self.0 < 0 { -self } else { self }
@@ -254,12 +259,24 @@ impl Fx {
         if whole_digits == 0 || at < bytes.len() {
             return None;
         }
-        // Printing rounds down, so reading rounds up.
-        let raw = (whole << 16) + ((fraction << 16) + 99_999) / 100_000;
+        // Printing rounds down, so reading rounds up. The range is checked before
+        // rounding, because rounding up can push a value at an end one step out of
+        // range. It stops at the end then, instead of being rejected.
+        let down = (fraction << 16) / 100_000;
+        let raw = (whole << 16) + down;
         let raw = if negative { -raw } else { raw };
         if raw < -END || raw >= END {
             return None;
         }
+        let up = ((fraction << 16) + 99_999) / 100_000 - down;
+        let raw = if negative { raw - up } else { raw + up };
+        let raw = if raw < -END {
+            -END
+        } else if raw >= END {
+            END - 1
+        } else {
+            raw
+        };
         Some(Fx(raw))
     }
 
@@ -504,5 +521,8 @@ mod tests {
         for text in ["", "-", "1.", ".5", "1,5", "1e3", "+1", "2147483648"] {
             assert_eq!(Fx::parse(text), None, "{text}");
         }
+        // Rounding up at an end stops at the end instead of failing.
+        assert_eq!(Fx::parse("2147483647.99999"), Some(Fx::MAX));
+        assert_eq!(Fx::parse("-2147483648.00001"), Some(Fx::MIN));
     }
 }

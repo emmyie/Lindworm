@@ -243,7 +243,15 @@ pub fn read_output(output: &Output) -> Finished {
     if !output.status.success() && !has_errors {
         // Cargo itself failed, for example because of a mistake in Cargo.toml.
         let text = String::from_utf8_lossy(&output.stderr);
-        let start = text.find("error").unwrap_or(0);
+        let mut offset = 0;
+        let mut start = 0;
+        for line in text.split_inclusive('\n') {
+            if line.starts_with("error") {
+                start = offset;
+                break;
+            }
+            offset += line.len();
+        }
         problems.push(plain(text[start..].trim()));
     }
     Finished { problems, program: program.filter(|_| output.status.success()) }

@@ -399,11 +399,13 @@ pub fn groups(tick: &Tick) -> (List<Option<u32>>, u32) {
     (numbers, count)
 }
 
-/// Puts everything to sleep that has a number in [`groups`].
+/// Puts everything to sleep that has a number in [`groups`]. The `pin_holds` are the holds that
+/// the solver's pins were made from, captured before waking added more and re-sorted them.
 pub fn fall_asleep(
     tick: &mut Tick,
     (numbers, count): (List<Option<u32>>, u32),
     resting: &mut Resting,
+    pin_holds: Vec<Hold>,
 ) {
     let Tick { world, touches, known, moving, solver, bodies, movers, .. } = tick;
     let mut rested: List<bool> = (0..count).map(|_| false).collect();
@@ -451,13 +453,16 @@ pub fn fall_asleep(
             None => touches.grips.push(grip),
         }
     }
-    let holds = core::mem::take(&mut touches.holds);
-    for (hold, pin) in holds.into_iter().zip(solver.pins.iter()) {
+    // Match the holds that the pins were made from by position. Holds that waking added are
+    // already in touches.holds and stay there.
+    for (hold, pin) in pin_holds.into_iter().zip(solver.pins.iter()) {
         match pin.movers.iter().find_map(|mover| numbers[*mover]) {
             Some(number) => groups[number].holds.push(hold),
             None => touches.holds.push(hold),
         }
     }
+    // Awake holds were pushed after what waking added and sorted, so sort again by the same key.
+    touches.holds.sort_by_key(|hold| (hold.object, hold.kind));
     for (object, rope) in world.rope.iter() {
         for end in [Some(object), rope.to].into_iter().flatten() {
             let mover = world.body_of(end).and_then(|body| movers.get(body));

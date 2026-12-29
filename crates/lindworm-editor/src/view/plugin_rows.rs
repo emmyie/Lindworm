@@ -39,16 +39,15 @@ pub fn show_setting(
         }
         Kind::Number { least, most, .. } => {
             let number = values.number(name);
-            let part = Some((number - least) / (most - least));
+            let span = most - least;
+            let part = Some(if span == 0.0 { 0.0 } else { (number - least) / span });
             match ui.number_field(id, field, NumberField { text: &now, part, ..Default::default() })
             {
                 Some(NumberEdit::Typed(typed)) => Some(typed),
-                Some(NumberEdit::Part(part)) => {
-                    Some(rounded(least + part * (most - least), most - least))
-                }
+                Some(NumberEdit::Part(part)) => Some(rounded(least + part * span, span)),
                 Some(NumberEdit::Steps(steps)) => {
-                    let step = (most - least) / 100.0;
-                    Some(rounded(number + steps as f32 * step, most - least))
+                    let step = span / 100.0;
+                    Some(rounded(number + steps as f32 * step, span))
                 }
                 None => None,
             }

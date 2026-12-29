@@ -174,7 +174,8 @@ pub fn in_scene(all: &Scene, name: &str) -> String {
 /// Such as "Box, Circle and 3 more".
 pub fn names_of(scene: &Scene, objects: &[u32]) -> String {
     const SHOWN: usize = 3;
-    // Only as many are looked up as are named, since there can be very many.
+    // Only as many are looked up as are shown, since there can be very many.
+    let named = objects.iter().filter(|id| scene.get(**id).is_some()).count();
     let names = objects.iter().filter_map(|id| Some(scene.get(*id)?.name.as_str()));
     let names: Vec<&str> = names.take(SHOWN + 1).collect();
     match names.as_slice() {
@@ -182,7 +183,7 @@ pub fn names_of(scene: &Scene, objects: &[u32]) -> String {
             format!("{} and {last}", first.join(", "))
         }
         names if names.len() > SHOWN => {
-            let more = objects.len() - SHOWN + 1;
+            let more = named - (SHOWN - 1);
             format!("{} and {more} more", names[..SHOWN - 1].join(", "))
         }
         names => names.join(", "),
@@ -237,10 +238,11 @@ impl Workspace {
     }
 
     fn look_for_findings(&self) -> Vec<Finding> {
-        let mut findings = self.missing_code();
-        findings.extend(self.components_of_the_engine());
+        let missing = self.missing_code();
         // The compiler finds nothing that would help with these.
-        let is_code_gone = !findings.is_empty();
+        let is_code_gone = !missing.is_empty();
+        let mut findings = missing;
+        findings.extend(self.components_of_the_engine());
         let main = MAIN_FILE.trim_start_matches("src/");
         for problem in &self.builder.problems {
             let place = problem.place.as_ref();
@@ -290,8 +292,11 @@ impl Workspace {
     fn sounds_not_there(&self, known: &[Finding]) -> Vec<Finding> {
         let text = |name: &String| format!("There is no sound {name}");
         let missing = self.sounds.missing().map(text);
-        let missing =
-            missing.filter(|text| !known.iter().any(|known| known.text.starts_with(text)));
+        // A check names the scene behind the same sound: "There is no sound x (in y)".
+        let missing = missing.filter(|text| {
+            let in_scene = format!("{text} (");
+            !known.iter().any(|known| known.text == *text || known.text.starts_with(&in_scene))
+        });
         missing.map(|text| warning(text, "The game wanted to play it.".to_owned())).collect()
     }
 

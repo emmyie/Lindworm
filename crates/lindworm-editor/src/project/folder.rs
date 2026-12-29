@@ -235,7 +235,9 @@ impl Folder {
             .filter(|(is_folder, name, _)| !(*is_folder && is_regions(folder, name)))
             .collect();
         // Folders come first.
-        found.sort_by_cached_key(|(is_folder, name, _)| (!is_folder, name.to_lowercase()));
+        found.sort_by_cached_key(|(is_folder, name, _)| {
+            (!is_folder, name.to_lowercase(), name.clone())
+        });
         for (is_folder, name, stamp) in found {
             let path = files::join(folder, &name);
             entries.push(FileEntry { path: path.clone(), is_folder });
@@ -347,12 +349,24 @@ pub fn manual() -> String {
 
 /// The name of the package that a `Cargo.toml` is about.
 pub fn package_of(cargo: &str) -> Option<String> {
-    cargo.lines().find_map(|line| {
-        let (key, value) = line.split_once('=')?;
+    let mut in_package = false;
+    for line in cargo.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
         // Only what is in quotes, as a comment may follow.
-        let value = value.split(['"', '\'']).nth(1)?;
-        (key.trim() == "name").then(|| value.to_owned())
-    })
+        let Some(value) = value.split(['"', '\'']).nth(1) else { continue };
+        if key.trim() == "name" {
+            return Some(value.to_owned());
+        }
+    }
+    None
 }
 
 /// The `Cargo.toml` of the package in `root`, with the path to this crate of the engine.
@@ -397,7 +411,20 @@ fn with_path(
 ) -> Option<String> {
     let mut found = false;
     let mut correct = String::new();
+    // Before the first header, a line may be a dependency, as in the tests.
+    let mut in_dependencies = true;
     for line in cargo.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            let section = trimmed.trim_start_matches('[').split(']').next().unwrap_or("").trim();
+            in_dependencies = section.ends_with("dependencies");
+            correct.push_str(line);
+            continue;
+        }
+        if !in_dependencies {
+            correct.push_str(line);
+            continue;
+        }
         let names_engine = line.split_once('=').is_some_and(|(key, _)| key.trim() == name);
         found |= names_engine;
         let path = line.split_once("path = \"").and_then(|(_, path)| path.split_once('"'));

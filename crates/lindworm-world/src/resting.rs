@@ -349,7 +349,7 @@ pub(crate) fn look(blocks: &Blocks, restable: &[u64]) -> Resting {
     now.woken = before.far.iter().zip(still_far).map(|(before, far)| before & !far).collect();
     let mut unseen = far.clone();
     for (id, every) in now.slow.iter() {
-        if (blocks.tick + id.index()).is_multiple_of(*every) {
+        if blocks.tick.wrapping_add(id.index()).is_multiple_of(*every) {
             unmark(&mut unseen, id);
         }
     }

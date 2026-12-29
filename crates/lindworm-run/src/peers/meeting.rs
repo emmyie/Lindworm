@@ -96,7 +96,10 @@ where
         let expected = play(truth).map_err(|error| self.error(None, 0, &error.to_string()))?;
         let length = expected.len() as u32 - 1;
         // Far more than any connection needs that lets something through.
-        let limit = 100 * (length + 100) + self.conditions.silence.1;
+        let limit = length
+            .saturating_add(100)
+            .saturating_mul(100)
+            .saturating_add(self.conditions.silence.1);
         for step in 0..limit {
             self.let_join(length);
             for me in 0..self.peers.len() {

@@ -177,6 +177,7 @@ fn attribute(file: &str) -> String {
 
 /// The name in `mod name;`.
 fn module_name(line: &str) -> Option<&str> {
+    let line = line.split("//").next().unwrap_or(line).trim_start();
     let line = line.strip_prefix("pub ").unwrap_or(line);
     line.strip_prefix("mod ")?.trim_end().strip_suffix(';')
 }

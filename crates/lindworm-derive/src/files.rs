@@ -32,7 +32,7 @@ fn contents(folder: &str, is_wanted: fn(&str) -> bool) -> Result<TokenStream> {
 
 pub fn animations() -> Result<TokenStream> {
     const ENDING: &str = ".frames";
-    let files = files("animations", |name| name.ends_with(ENDING))?;
+    let files = files("animations", |name| name.to_lowercase().ends_with(ENDING))?;
     let files = files.into_iter().map(|(name, path)| {
         let picture = &name[..name.len() - ENDING.len()];
         quote!((#picture, ::core::include_str!(#path)))
@@ -42,7 +42,7 @@ pub fn animations() -> Result<TokenStream> {
 
 pub fn scenes() -> Result<TokenStream> {
     const ENDING: &str = ".scene";
-    let files = files("scenes", |name| name.ends_with(ENDING))?;
+    let files = files("scenes", |name| name.to_lowercase().ends_with(ENDING))?;
     let files = files.into_iter().map(|(name, path)| {
         let scene = &name[..name.len() - ENDING.len()];
         quote!((#scene, ::core::include_str!(#path)))
@@ -52,7 +52,7 @@ pub fn scenes() -> Result<TokenStream> {
 
 pub fn languages() -> Result<TokenStream> {
     const ENDING: &str = ".language";
-    let files = files("languages", |name| name.ends_with(ENDING))?;
+    let files = files("languages", |name| name.to_lowercase().ends_with(ENDING))?;
     let files = files.into_iter().map(|(name, path)| {
         let code = &name[..name.len() - ENDING.len()];
         quote!((#code, ::core::include_str!(#path)))
@@ -62,7 +62,7 @@ pub fn languages() -> Result<TokenStream> {
 
 pub fn tables() -> Result<TokenStream> {
     const ENDING: &str = ".table";
-    let files = files("tables", |name| name.ends_with(ENDING))?;
+    let files = files("tables", |name| name.to_lowercase().ends_with(ENDING))?;
     let files = files.into_iter().map(|(name, path)| {
         let table = &name[..name.len() - ENDING.len()];
         quote!((#table, ::core::include_str!(#path)))

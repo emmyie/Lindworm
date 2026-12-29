@@ -747,10 +747,10 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             workspace.progress.forget();
             workspace.say("The next run starts as if it was the first");
         }
-        Action::StepBack => workspace.run.show(workspace.run.ticks().0 - 1),
+        Action::StepBack => workspace.run.show(workspace.run.ticks().0.saturating_sub(1)),
         Action::StepForward => workspace.run.step(view::nothing_held(workspace)),
         Action::TenBack => workspace.run.show(workspace.run.ticks().0.saturating_sub(10)),
-        Action::TenForward => workspace.run.show(workspace.run.ticks().0 + 10),
+        Action::TenForward => workspace.run.show(workspace.run.ticks().0.saturating_add(10)),
         Action::ToStart => workspace.run.show(0),
         Action::ToEnd => workspace.run.show(u32::MAX),
         Action::PreviousEvent => {
@@ -843,7 +843,15 @@ pub fn open_elsewhere(workspace: &mut Workspace, path: &Path) {
 
 /// Opens a file, a folder or a page in whatever program the system uses for it.
 pub fn open_with_system(path: &Path) -> Result<(), String> {
-    let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(windows)]
+    let program = "explorer";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let program = "xdg-open";
+    // On any other system no program is known; the spawn below fails and says so.
+    #[cfg(not(any(windows, unix)))]
+    let program = "";
     let started = std::process::Command::new(program).arg(path).spawn();
     let mut child = started.map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
     // A program that has ended stays in the list of processes until it is waited for.

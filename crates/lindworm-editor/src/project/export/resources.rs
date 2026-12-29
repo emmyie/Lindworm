@@ -123,8 +123,11 @@ fn block(name: &str, about: (u16, u16), value: &[u8], inside: &[Vec<u8>]) -> Vec
 /// The first four numbers of a version such as `1.2 beta 3`.
 fn numbers(version: &str) -> [u32; 4] {
     let parts = version.split(|letter: char| !letter.is_ascii_digit());
-    let mut parts = parts.filter_map(|part| part.parse::<u16>().ok());
-    [(); 4].map(|()| parts.next().unwrap_or(0).into())
+    let mut result = [0; 4];
+    for (slot, part) in result.iter_mut().zip(parts.filter(|part| !part.is_empty())) {
+        *slot = part.parse::<u16>().map_or(0, u32::from);
+    }
+    result
 }
 
 fn words(words: &[u16]) -> Vec<u8> {
@@ -187,7 +190,7 @@ mod tests {
         };
         assert!(has("Night garden") && has("1.2 beta 3") && has("night-garden.exe"));
         assert_eq!(numbers("1.2 beta 3"), [1, 2, 3, 0]);
-        assert_eq!(numbers("v70000.4"), [4, 0, 0, 0], "too large for Windows");
+        assert_eq!(numbers("v70000.4"), [0, 4, 0, 0], "too large for Windows stays in its place");
         assert_eq!(numbers(""), [0; 4]);
     }
 }

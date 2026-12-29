@@ -11,9 +11,12 @@ pub struct Title {
 
 /// Both of its first buttons open the first level. One of them is for two.
 pub fn count_players(world: &mut World) {
-    if world.pressed_button() == Some("Two players") {
-        for (_, game) in world.game.iter_mut() {
-            game.players = 2;
-        }
+    let players = match world.pressed_button() {
+        Some("Play") => 1,
+        Some("Two players") => 2,
+        _ => return,
+    };
+    for (_, game) in world.game.iter_mut() {
+        game.players = players;
     }
 }

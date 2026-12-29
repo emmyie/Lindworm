@@ -154,12 +154,14 @@ impl TilePainter {
         looks: &[Shape],
         view: &View,
     ) -> Vec<Piece> {
-        let most = device.limits().max_texture_dimension_2d * PLACES_IN_ROW;
+        // Counted in u64 first, because the product can overflow a u32.
+        let most = u64::from(device.limits().max_texture_dimension_2d) * u64::from(PLACES_IN_ROW);
+        let most = u32::try_from(most).unwrap_or(u32::MAX);
         let all = tiles.field.places.len() as u32;
         (0..all)
             .step_by(most as usize)
             .map(|from| {
-                let places = from..all.min(from + most);
+                let places = from..all.min(from.saturating_add(most));
                 let kept = self.find(device, queue, tiles, places.clone(), looks.len() as u32);
                 let found = &mut self.kept[kept];
                 if found.looks_written != looks {

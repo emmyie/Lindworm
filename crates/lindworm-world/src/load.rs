@@ -171,7 +171,7 @@ pub(crate) fn add_region(
 pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issue> {
     // A transition that was on the way to another level only shows this one.
     world.transitions().iter_mut().for_each(|(_, it)| it.level = SceneFile::default());
-    let covering = world.transitions().ids();
+    let covering: BTreeSet<EntityId> = world.transitions().ids().into_iter().collect();
     world.tables_mut().0.remove_all_but_main(|id| covering.contains(&id));
     remove_gone(world);
     world.emitting().loose.clear();
@@ -378,7 +378,7 @@ impl<'scene> Loader<'_, 'scene> {
         }
         for part in &object.parts {
             let component = part.component.as_str();
-            if !self.add_component(component, id) {
+            if !self.add_component(scene, object.id, component, id) {
                 let problem = "the game has no such component".to_owned();
                 self.report(scene, object.id, component, "", problem);
                 continue;
@@ -399,14 +399,17 @@ impl<'scene> Loader<'_, 'scene> {
     }
 
     /// Returns false if the game has no such component.
-    fn add_component(&mut self, component: &str, id: EntityId) -> bool {
+    fn add_component(&mut self, scene: &str, object: u32, component: &str, id: EntityId) -> bool {
         let Some(table) = find_table(&mut self.tables, component) else { return false };
+        let mut problem = None;
         if !table.has(id) {
             table.add(id);
             if let Some((field, text)) = self.all.game.default_of(component) {
-                let written = table.write(id, field, &text, self.objects);
-                debug_assert!(written.is_ok(), "{component} has no {field}");
+                problem = table.write(id, field, &text, self.objects).err().map(|it| (field, it));
             }
+        }
+        if let Some((field, problem)) = problem {
+            self.report(scene, object, component, field, problem);
         }
         true
     }

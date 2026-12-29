@@ -58,7 +58,8 @@ impl<T> List<T> {
 
     /// Gives memory back if it has much more than it needs now.
     pub fn trimmed(mut self) -> List<T> {
-        self.0.shrink_to(4 * self.0.len());
+        // Keep at least some memory, so that an empty list does not shrink to nothing.
+        self.0.shrink_to((4 * self.0.len()).max(64));
         self
     }
 

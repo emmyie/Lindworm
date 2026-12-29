@@ -159,8 +159,12 @@ where
 {
     let results = (0..blocks).map(|_| Mutex::new(None)).collect();
     let Each { data, results, .. } = run(Each { data, make, results, stages: [blocks] }, threads);
-    let result = |slot: Mutex<Option<T>>| slot.into_inner().unwrap_or_else(PoisonError::into_inner);
-    (data, results.into_iter().filter_map(result).collect())
+    let result = |slot: Mutex<Option<T>>| {
+        slot.into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .expect("every block stores a result")
+    };
+    (data, results.into_iter().map(result).collect())
 }
 
 /// Makes something out of `count` items in blocks of this `size`, on all cores if there are enough
@@ -179,6 +183,7 @@ where
     T: Send + 'static,
     F: Fn(&D, Range<u32>) -> T + Send + Sync + 'static,
 {
+    assert!(size > 0, "each_block needs a block size of at least 1");
     let blocks = count.div_ceil(size);
     each(data, blocks, blocks, move |data, block| {
         let start = block * size;

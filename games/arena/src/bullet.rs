@@ -50,8 +50,10 @@ pub fn update(world: &mut World) {
 fn roll(world: &mut World, id: EntityId) -> Hit {
     let bullet = &world.bullet[id];
     let is_lucky = world.random.between(Fx::ZERO, Fx::ONE) < bullet.luck;
-    let more = world.random.below(bullet.spread.unsigned_abs() * 2 + 1).cast_signed();
-    let damage = (bullet.damage - bullet.spread + more).max(1);
+    // The spread stays in the range that the editor allows, whatever the file says.
+    let spread = bullet.spread.clamp(0, 10);
+    let more = world.random.below(spread.unsigned_abs() * 2 + 1).cast_signed();
+    let damage = (bullet.damage - spread + more).max(1);
     Hit {
         direction: world.body[id].velocity.normalized_or(Vec2::ZERO),
         damage: if is_lucky { damage * 3 } else { damage },

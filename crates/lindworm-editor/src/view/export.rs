@@ -157,7 +157,15 @@ fn play(workspace: &mut Workspace, platform: Platform) {
     let Some((game, _)) = workspace.exporter.exported(platform) else { return };
     if platform == Platform::Web {
         open_elsewhere(workspace, &game);
-    } else if let Err(error) = std::process::Command::new(&game).spawn() {
-        workspace.complain(format!("Cannot start {}: {error}", game.display()));
+    } else {
+        match std::process::Command::new(&game).spawn() {
+            Ok(mut child) => {
+                // A program that has ended stays in the list of processes until it is waited for.
+                std::thread::spawn(move || child.wait());
+            }
+            Err(error) => {
+                workspace.complain(format!("Cannot start {}: {error}", game.display()));
+            }
+        }
     }
 }

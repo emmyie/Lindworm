@@ -338,7 +338,7 @@ impl SettingsWindow {
             Row::PluginSetting(place, setting) => {
                 let name = reach.plugins.list().nth(place).map_or("", |plugin| plugin.name);
                 if let Some(mut values) = reach.plugins.values(place).cloned() {
-                    let setting = &values.settings()[setting];
+                    let setting = values.settings().get(setting)?;
                     show_setting(ui, rest, name, setting, &mut values);
                     reach.plugins.set_values(place, values);
                 }
