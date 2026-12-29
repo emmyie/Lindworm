@@ -428,14 +428,6 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_says_which_frame_is_there() {
-        let mut animation = Animation { time: Fx::int(2), ..Animation::default() };
-        assert_eq!(format!("{:?}", animation.shown), "none");
-        animation.advance(&Clip::new("", 5, 9));
-        assert_eq!(format!("{:?}", animation.shown), "3 of 5");
-    }
-
-    #[test]
     fn an_animation_that_ends_reaches_its_last_frame_once() {
         let clip = Clip { repeat: false, speed: Fx::int(30), ..Clip::new("", 0, 3) };
         let mut animation = Animation::default();

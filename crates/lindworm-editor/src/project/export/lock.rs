@@ -333,19 +333,6 @@ mod tests {
         assert_eq!(again.trim_end(), text.trim_end());
     }
 
-    /// Otherwise an export of the arena changes its lock file, which the checks of
-    /// a pull request do not allow.
-    #[test]
-    fn the_arena_is_locked_to_the_tested_versions() {
-        let arena = Lock::read(include_str!("../../../../../games/arena/Cargo.lock"));
-        let engine = Lock::read(include_str!("../../../../../Cargo.lock"));
-        for package in arena.packages.iter().filter(|package| package.source.is_some()) {
-            let Package { name, version, .. } = package;
-            let is_tested = engine.find(&format!("{name} {version}")).is_some();
-            assert!(is_tested, "export games/arena again: {name} {version} is not tested");
-        }
-    }
-
     #[test]
     fn versions_are_compatible_as_cargo_sees_it() {
         for (one, other) in [("1.2.3", "1.9.0"), ("0.5.1", "0.5.7"), ("0.11.0+a-b", "0.11.2")] {

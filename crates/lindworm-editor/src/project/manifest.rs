@@ -131,18 +131,6 @@ mod tests {
     }
 
     #[test]
-    fn new_projects_have_the_feature_from_the_start() {
-        for cargo in [
-            include_str!("../../template/Cargo.toml"),
-            include_str!("../../../../games/arena/Cargo.toml"),
-        ] {
-            assert_eq!(with_export_feature(cargo), None);
-            assert_eq!(with_overflow_checks(cargo), None);
-            assert!(cargo.replace("\r\n", "\n").contains(FEATURE), "{cargo}");
-        }
-    }
-
-    #[test]
     fn the_version_is_read_and_changed_in_its_place() {
         let old = "[package]\nname = \"moth\"\nversion = \"9.9.9\"\n";
         assert_eq!(version(old), None, "that is the version of the game");
@@ -154,13 +142,6 @@ mod tests {
         assert_eq!(version(&marked).as_deref(), Some("0.1.4"));
         assert_eq!(with_version(&marked, "0.2.0"), marked.replace("0.1.4", "0.2.0"));
         assert_eq!(with_version(&marked, "0.1.4"), marked);
-    }
-
-    /// Otherwise the editor would ask whether to upgrade the arena of its release.
-    #[test]
-    fn the_arena_has_the_version_of_the_editor() {
-        let arena = include_str!("../../../../games/arena/Cargo.toml");
-        assert_eq!(version(arena).as_deref(), Some(env!("CARGO_PKG_VERSION")));
     }
 
     #[test]

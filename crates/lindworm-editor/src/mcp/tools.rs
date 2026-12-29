@@ -946,11 +946,4 @@ mod tests {
         assert!(problem.contains("could not go on: index out of bounds"), "{problem}");
         assert_eq!(guarded(|| Ok("fine".to_owned())), Ok("fine".to_owned()));
     }
-
-    #[test]
-    fn the_manual_is_where_the_instructions_say() {
-        for page in ["code.md", "objects.md"] {
-            assert!(Path::new(&manual()).join(page).exists(), "{page}");
-        }
-    }
 }

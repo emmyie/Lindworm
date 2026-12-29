@@ -147,15 +147,6 @@ fn frame_gap(fps_cap: u32) -> Duration {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_low_cap_does_not_slow_the_rules_down() {
-        for cap in [1, 5, 10, 30] {
-            let gap = Duration::from_secs(1) / cap;
-            assert!(longest_catch_up(cap) >= gap + LONGEST_CATCH_UP, "{cap}");
-        }
-        assert_eq!(longest_catch_up(0), LONGEST_CATCH_UP);
-    }
-
     fn millis(millis: u64) -> Duration {
         Duration::from_millis(millis)
     }

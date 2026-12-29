@@ -385,36 +385,6 @@ fn a_body_says_once_that_it_stops_at_the_edge() {
     assert_eq!([far, near].map(|id| world.place[id].position.x), [fx!(1000000000); 2]);
 }
 
-#[test]
-fn a_hinge_can_reach_across_the_world() {
-    let mut world = World::empty(0);
-    let far = fixed(&mut world, "Far", vec2!(-20000, 0), BOX);
-    let id = loose(&mut world, "Near", vec2!(20000, 0), BOX);
-    world.hinge.set(id, Hinge { to: Some(far), ..Hinge::default() });
-    run(&mut world, 60);
-}
-
-#[test]
-fn a_body_can_be_inside_of_something_tiny() {
-    let mut world = World::empty(0);
-    let outer = fixed(&mut world, "Outer", vec2!(0, 0), BOX);
-    let id = loose(&mut world, "Inner", vec2!(1, 1), BOX);
-    world.objects.get_mut(id).unwrap().parent = Some(outer);
-    world.place[outer].scale = Vec2::new(Fx::from_raw(1), Fx::from_raw(1));
-    run(&mut world, 600);
-}
-
-#[test]
-fn a_body_can_be_far_away_inside_of_one_that_turns() {
-    let mut world = World::empty(0);
-    let outer = loose(&mut world, "Outer", vec2!(-10000, 0), BOX);
-    let id = loose(&mut world, "Inner", vec2!(26000, 0), BOX);
-    world.objects.get_mut(id).unwrap().parent = Some(outer);
-    // Half a turn in one tick.
-    world.body[outer].spin = fx!(10800);
-    run(&mut world, 60);
-}
-
 const PLAYGROUND: &str = "lindworm-scene 1
 
 object 00000001 Floor

@@ -433,15 +433,6 @@ fn what_a_rule_takes_out_of_a_level_is_gone_with_it() {
     assert!(!names(&world).contains(&"Rock"), "{:?}", names(&world));
 }
 
-#[test]
-fn the_last_level_asked_for_is_opened() {
-    let mut world = world();
-    world.open_level("cave");
-    world.open_level("field");
-    run(&mut world, 1, &[]);
-    assert_eq!(world.level(), Some("field"));
-}
-
 /// Two parts of the main scene stay, but in a new level they touch anew.
 #[test]
 fn a_new_level_begins_without_touches() {

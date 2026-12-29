@@ -699,12 +699,9 @@ fn recording(seed: u64, ticks: u32) -> Recording<World> {
 /// One test for each world, so that they run at the same time.
 #[test]
 fn who_sleeps_follows_from_the_state_alone() {
-    check_rebuild(&recording(1, 700), 1).unwrap();
-}
-
-#[test]
-fn who_sleeps_follows_from_the_state_alone_in_another_world() {
-    check_rebuild(&recording(2, 700), 1).unwrap();
+    for seed in 1..=2 {
+        check_rebuild(&recording(seed, 700), 1).unwrap();
+    }
 }
 
 #[test]

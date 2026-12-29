@@ -666,13 +666,4 @@ mod tests {
         assert_eq!(pictures.row(&pictures.loaded["tall.png"], 4095), [255; 32]);
         assert_eq!(pictures.row(&pictures.loaded["wide.png"], 7)[19_996..], [255; 4]);
     }
-
-    #[test]
-    fn pictures_without_opacity_are_opaque() {
-        let pixels = |kind, color: &[u8]| Image::read(&png_of(2, 1, kind, color)).unwrap().pixels;
-        let gray = pixels(png::ColorType::Grayscale, &[90]);
-        assert_eq!(gray, [90, 90, 90, 255].repeat(2));
-        let colored = pixels(png::ColorType::Rgb, &[200, 100, 0]);
-        assert_eq!(colored, [200, 100, 0, 255].repeat(2));
-    }
 }

@@ -207,9 +207,9 @@ fn round_things_do_not_fall_through_where_tiles_meet() {
             let place = Place { angle: Angle::degrees(turn), scale, ..Place::at(vec2!(2, -5)) };
             for (form, reach) in [(Form::Round, fx!(0.4)), (Form::Capsule, fx!(0.6))] {
                 let distance = pressed(rows, &place, point, out, form);
-                println!(
-                    "CASE {rows:?} {point:?} {turn} {form:?} {distance} {}",
-                    (distance - reach).abs() < fx!(0.005)
+                assert!(
+                    (distance - reach).abs() < fx!(0.005),
+                    "CASE {rows:?} {point:?} {turn} {form:?}: distance {distance} != reach {reach}"
                 );
             }
         }
