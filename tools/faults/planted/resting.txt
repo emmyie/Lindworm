@@ -50,3 +50,26 @@ test: -p lindworm-world --test regions what_was_changed_is_still_so_after_coming
 ---
         if !is_as_before && false {
 >>>
+
+=== a-left-list-of-values-hashes-without-its-length
+The values of the objects that leave are hashed without the length of the list before them
+test: -p lindworm-world --test regions the_hash_of_a_world_in_regions_is_pinned
+@ crates/lindworm-world/src/regions/mod.rs
+<<<
+        u32::try_from(self.values.len()).unwrap_or(u32::MAX).hash_into(&mut hasher);
+        for stored in &self.values {
+---
+        for stored in &self.values {
+>>>
+
+=== a-name-of-a-table-hashes-without-its-length
+The name of a table of the objects that leave is hashed without its length before it
+test: -p lindworm-world --test regions the_hash_of_a_world_in_regions_is_pinned
+@ crates/lindworm-world/src/regions/mod.rs
+<<<
+            stored.table.as_bytes().hash_into(&mut hasher);
+            stored.hash.hash_into(&mut hasher);
+---
+            hasher.write(stored.table.as_bytes());
+            stored.hash.hash_into(&mut hasher);
+>>>
