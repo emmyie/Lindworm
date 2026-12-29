@@ -64,10 +64,10 @@ pub fn put_in_place(interface: &mut Interface) {
 /// Notes which overlay was opened last. Their ids do not say it, because new objects take the
 /// slots of old ones.
 fn count_overlays(interface: &mut Interface, is_new: &[EntityId]) {
-    let known = interface.overlay.iter().map(|(_, overlay)| overlay.opened).max();
+    let known = interface.overlay.iter_all().map(|(_, overlay)| overlay.opened).max();
     let mut last = known.unwrap_or(0);
     // A rule can also make an overlay of something that was there before.
-    for id in is_new.iter().copied().chain(interface.overlay.ids()) {
+    for id in is_new.iter().copied().chain(interface.overlay.ids_all()) {
         if let Some(overlay) = interface.overlay.get_mut(id).filter(|it| it.opened == 0) {
             last = last.saturating_add(1);
             overlay.opened = last;

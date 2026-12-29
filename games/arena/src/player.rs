@@ -100,7 +100,11 @@ pub fn aim(world: &mut World) {
             let angle = &mut world.place[id].angle;
             // The shorter way around, as a part of a whole turn.
             let way = Fx::from_raw((stick.angle() - *angle).raw().cast_signed().into());
-            *angle = angle.turned_by((way * stick_speed * stick_speed).raw() as i16);
+            // A stick_speed from the settings can be large. The step then stops at
+            // the ends of what `turned_by` takes, instead of wrapping around.
+            let turn = (way * stick_speed * stick_speed).raw();
+            let step = i16::try_from(turn).unwrap_or(if turn < 0 { i16::MIN } else { i16::MAX });
+            *angle = angle.turned_by(step);
         } else if has_mouse_moved {
             player.uses_stick = false;
         }

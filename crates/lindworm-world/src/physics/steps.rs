@@ -465,24 +465,30 @@ fn pushed_pins(solver: &Solver) -> impl Iterator<Item = (Range<u32>, [Option<u32
     (0..).zip(solver.pins.iter()).map(|(at, pin)| (at..at + 1, loose(solver, pin.movers)))
 }
 
-/// Groups of pairs of the same two objects, and what they push: two movers, or only one if they
-/// are `against` something that nothing can push.
+/// Groups of pairs of the same two objects and movers, and what they push: two movers, or only
+/// one if they are `against` something that nothing can push. Pairs that push different movers
+/// (such as the points of a solid rope) go into groups of their own, so that the coloring sees
+/// every mover a group pushes.
 fn pushed_pairs(
     solver: &Solver,
     against: bool,
 ) -> impl Iterator<Item = (Range<u32>, [Option<u32>; 2])> {
     let ends = |pair: u32| solver.pairs[pair].parts.map(|part| &solver.parts[part]);
     let objects = move |pair: u32| ends(pair).map(|part| part.object);
+    let movers = move |pair: u32| ends(pair).map(|part| part.mover);
     let mut pairs = (0..solver.pairs.count()).peekable();
     let groups = core::iter::from_fn(move || {
         let start = pairs.next()?;
         let mut end = start + 1;
-        while pairs.next_if(|pair| objects(*pair) == objects(start)).is_some() {
+        while pairs
+            .next_if(|pair| objects(*pair) == objects(start) && movers(*pair) == movers(start))
+            .is_some()
+        {
             end += 1;
         }
         Some(start..end)
     });
-    let pushed = move |group: &Range<u32>| loose(solver, ends(group.start).map(|part| part.mover));
+    let pushed = move |group: &Range<u32>| loose(solver, movers(group.start));
     groups.map(move |group| (pushed(&group), group)).filter_map(move |(pushed, group)| {
         let is_wanted = match pushed {
             [None, None] => false,

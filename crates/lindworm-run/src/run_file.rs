@@ -189,6 +189,11 @@ fn unpack(scenes: &str) -> Option<(String, Vec<Packed>)> {
             continue;
         };
         let length = length.trim().parse().ok()?;
+        // A packed block cannot be larger than the whole file, and a file has a sane bound.
+        const MOST_PACKED: usize = 64 * 1024 * 1024;
+        if length > MOST_PACKED {
+            return None;
+        }
         let letters = lines.by_ref().take_while(|line| line.trim_end() != PACKED_END);
         let letters: Vec<&str> = letters.collect();
         let bytes = from_base64(letters.iter().flat_map(|line| line.trim_end().bytes()))?;

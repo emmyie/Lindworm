@@ -393,16 +393,16 @@ fn quietly(work: impl FnOnce()) {
         }));
     });
     // Puts the reporting back, also when the work panics.
-    struct Guard;
+    struct Guard(bool);
     impl Drop for Guard {
         fn drop(&mut self) {
             HUSHED.fetch_sub(1, Ordering::Relaxed);
-            QUIET.set(false);
+            QUIET.set(self.0);
         }
     }
-    QUIET.set(true);
+    let prev = QUIET.replace(true);
     HUSHED.fetch_add(1, Ordering::Relaxed);
-    let _guard = Guard;
+    let _guard = Guard(prev);
     work();
 }
 

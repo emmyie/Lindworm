@@ -1303,7 +1303,9 @@ fn show_number(
     name: Option<(&str, Color)>,
 ) -> Option<NumberEdit> {
     let value = text.parse::<f32>().ok();
-    let part = field.range.map(|[low, high]| (value.unwrap_or(low) - low) / (high - low));
+    let part = field.range.map(|[low, high]| {
+        if high == low { 0.0 } else { (value.unwrap_or(low) - low) / (high - low) }
+    });
     let unit = if field.kind == FieldKind::Angle { "deg" } else { "" };
     let text = if text.is_empty() { MIXED } else { text };
     ui.number_field(id, row, NumberField { text, name, unit, part })

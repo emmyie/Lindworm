@@ -98,7 +98,9 @@ impl Workspace {
         {
             return self.complain(problem);
         }
-        let mut changes = making(&self.document, &scene).unwrap_or_default();
+        let Some(mut changes) = making(&self.document, &scene) else {
+            return self.complain(format!("Cannot make the scene {scene}"));
+        };
         let step = format!("Add {}", effect.name());
         if effect.is_transition() {
             if !changes.is_empty() {

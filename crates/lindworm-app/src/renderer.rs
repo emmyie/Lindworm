@@ -299,14 +299,15 @@ impl ShapePainter {
         let pixels = Pixels::of(layer);
         let view =
             View { camera: layer.canvas.camera, middle: pixels.middle, scale: pixels.scale() };
-        let placed: Vec<(Vec<Piece>, usize)> = layer
+        let placed: Vec<(Vec<Piece>, Option<usize>)> = layer
             .canvas
             .tiles
             .iter()
             .map(|tiles| {
                 let looks: Vec<Shape> = tiles.looks.iter().map(|look| pixels.look(look)).collect();
                 let reads = looks.iter().map(Shape::reads).find(|reads| *reads != Reads::Nothing);
-                let binding = reads.map_or(0, |reads| binding_of(reads, self.bindings.len()));
+                // Tiles that read a texture that is not bound are left out, not drawn wrong.
+                let binding = reads.map_or(Some(0), |reads| binding_of(reads, self.bindings.len()));
                 (self.tiles.place(device, queue, tiles, &looks, &view), binding)
             })
             .collect();
@@ -314,6 +315,8 @@ impl ShapePainter {
             let tiles = &layer.canvas.tiles[run.tiles];
             let width = tiles.field.width;
             let (pieces, binding) = &placed[run.tiles];
+            // Tiles whose texture is not bound are left out rather than drawn wrong.
+            let Some(binding) = *binding else { continue };
             // Only the places in columns that can be seen cost the card pixels.
             let seen = tiles.columns.iter().map(ExactSizeIterator::len).sum::<usize>();
             let share = seen as f32 / (2 * width).max(1) as f32;
@@ -334,7 +337,7 @@ impl ShapePainter {
                     let places = from..end.min(from.saturating_add(step));
                     let (before, kept) = (first + run.before, piece.kept);
                     let pixels = places.len() as f32 * cost;
-                    draws.push(TileDraw { before, kept, binding: *binding, places, pixels });
+                    draws.push(TileDraw { before, kept, binding, places, pixels });
                 }
             }
         }
@@ -516,10 +519,13 @@ impl ShapePainter {
 
 /// Cuts a range of shapes into pieces that can each be drawn with one of the bindings, and
 /// says which: 0 is that of the atlases of pictures, and then one for each picture with a
-/// texture of its own. There are this many.
+/// texture of its own. There are this many. A shape that reads a texture that is not bound
+/// is left out rather than drawn wrong: it falls in a gap between two pieces.
 fn runs(shapes: &[Shape], all: Range<usize>, bindings: usize) -> Vec<(usize, Range<usize>)> {
-    // Without textures of their own, everything is drawn in one go.
-    if bindings <= 1 {
+    // Without textures of their own, everything is drawn in one go, unless one of them reads
+    // a texture of its own, which is then not bound and left out below.
+    let reads_own = |shape: &Shape| matches!(shape.reads(), Reads::Own(_));
+    if bindings <= 1 && !shapes[all.clone()].iter().any(reads_own) {
         return vec![(0, all)];
     }
     let (mut runs, mut start, mut current) = (Vec::new(), all.start, 0);
@@ -527,7 +533,18 @@ fn runs(shapes: &[Shape], all: Range<usize>, bindings: usize) -> Vec<(usize, Ran
         let wanted = match shapes[place].reads() {
             // It can be drawn with any of them.
             Reads::Nothing => continue,
-            reads => binding_of(reads, bindings),
+            reads => match binding_of(reads, bindings) {
+                Some(wanted) => wanted,
+                // Its texture is not bound. The piece before it ends here, and the next
+                // one starts after it, so that it is not drawn at all.
+                None => {
+                    if start < place {
+                        runs.push((current, start..place));
+                    }
+                    start = place + 1;
+                    continue;
+                }
+            },
         };
         if wanted != current {
             if start < place {
@@ -540,21 +557,18 @@ fn runs(shapes: &[Shape], all: Range<usize>, bindings: usize) -> Vec<(usize, Ran
     runs
 }
 
-/// Which of the bindings has what a shape reads. There are this many. The atlases share
-/// binding 0, and a picture with a texture of its own is one above its number. A shape that
-/// reads a texture that is not bound would draw the atlas instead, which is wrong pixels
-/// without a word, so that is refused loudly.
-fn binding_of(reads: Reads, bindings: usize) -> usize {
+/// Which of the bindings has what a shape reads, if that texture is bound. There are this
+/// many. The atlases share binding 0, and a picture with a texture of its own is one above
+/// its number. A shape that reads a texture that is not bound has no binding: drawing the
+/// atlas instead would show wrong pixels, so it is left out rather than drawn wrong.
+fn binding_of(reads: Reads, bindings: usize) -> Option<usize> {
     match reads {
         // Nothing is left out before this is asked, and the atlases are binding 0.
-        Reads::Nothing | Reads::Pages => 0,
+        Reads::Nothing | Reads::Pages => Some(0),
         Reads::Own(number) => {
             let binding = number + 1;
-            assert!(
-                binding < bindings,
-                "a shape reads the texture {number}, and there are only {bindings} bindings"
-            );
-            binding
+            // The texture is not bound; no binding has what the shape reads.
+            (binding < bindings).then_some(binding)
         }
     }
 }
@@ -706,6 +720,10 @@ fn upload_copies(
     mut pixels: Cow<[u8]>,
 ) {
     for copy in 0..=SMALLER_PICTURES {
+        if width >> copy == 0 {
+            // This copy and all the smaller ones would have no pixels to write.
+            break;
+        }
         if copy > 0 {
             pixels = Cow::Owned(halved(&pixels, width >> (copy - 1)));
             row /= 2;
@@ -721,6 +739,9 @@ fn write_rows(
     [copy, row, width, layer]: [u32; 4],
     pixels: &[u8],
 ) {
+    if width == 0 {
+        return;
+    }
     let bytes_per_row = width * texture.format().block_copy_size(None).unwrap_or(1);
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -1514,10 +1535,16 @@ mod tests {
         let plain = Shape::circle([0.0; 2], 1.0, white);
         let [page, own] = [picture(1), picture(OWN_TEXTURE)];
         let shapes = [plain, page, plain, own, plain, own, page, plain];
-        assert_eq!(runs(&shapes, 0..8, 1), [(0, 0..8)]);
         assert_eq!(runs(&shapes, 0..8, 2), [(0, 0..3), (1, 3..6), (0, 6..8)]);
         assert_eq!(runs(&shapes, 3..6, 2), [(1, 3..6)]);
         assert_eq!(runs(&shapes, 0..0, 2), [(0, 0..0)]);
+        // Without textures of their own, everything is drawn in one go.
+        assert_eq!(runs(&shapes[..3], 0..3, 1), [(0, 0..3)]);
+        // One that reads a texture that is not bound is left out, not drawn with the atlas.
+        assert_eq!(runs(&shapes, 0..8, 1), [(0, 0..3), (0, 4..5), (0, 6..8)]);
+        let gone = picture(OWN_TEXTURE + 1);
+        let shapes = [plain, gone, page, plain];
+        assert_eq!(runs(&shapes, 0..4, 2), [(0, 0..1), (0, 2..4)]);
     }
 
     #[test]

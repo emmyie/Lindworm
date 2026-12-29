@@ -1083,13 +1083,15 @@ impl Workspace {
         // A module or a table means the component.
         let own = self.own_code.iter().find(|own| own.module == name && own.exists);
         if let Some(own) = own {
-            let text = self.code_text(&own.file);
+            let text = self.code_text(&own.file)?;
             let type_name = names::type_name(name);
             return place(&own.file, &text, &type_name).or(Some((own.file.clone(), 1, 1)));
         }
         let elsewhere = self.code_files.iter().filter(|file| **file != here.name);
         place(&here.name, here.edit.text(), name).or_else(|| {
-            elsewhere.into_iter().find_map(|file| place(file, &self.code_text(file), name))
+            elsewhere
+                .into_iter()
+                .find_map(|file| place(file, &self.code_text(file)?, name))
         })
     }
 
@@ -1101,10 +1103,10 @@ impl Workspace {
     }
 
     /// The text of a code file, with the changes that are not saved yet.
-    pub fn code_text(&self, file: &str) -> String {
+    pub fn code_text(&self, file: &str) -> Option<String> {
         match self.code.open.iter().find(|open| open.name == file) {
-            Some(open) => open.edit.text().to_owned(),
-            None => self.folder.read(&format!("src/{file}")).unwrap_or_default(),
+            Some(open) => Some(open.edit.text().to_owned()),
+            None => self.folder.read(&format!("src/{file}")).ok(),
         }
     }
 

@@ -162,7 +162,7 @@ impl Binding {
             "RightStick" => return Some(Binding::Stick(Stick::Right)),
             _ => {}
         }
-        let keys: Option<Vec<Key>> = text.split(' ').map(Key::from_name).collect();
+        let keys: Option<Vec<Key>> = text.split_whitespace().map(Key::from_name).collect();
         match keys?.as_slice() {
             [key] => Some(Binding::Key(*key)),
             [up, left, down, right] => Some(Binding::Keys([*up, *left, *down, *right])),

@@ -60,6 +60,7 @@ impl Group {
 
 /// Which faults each part plants. All computers have to come to the same answer.
 pub fn share(faults: Vec<Fault>, parts: usize) -> Vec<Vec<Fault>> {
+    assert!(parts > 0);
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
     for fault in faults {
         let (name, cost) = program(&fault);

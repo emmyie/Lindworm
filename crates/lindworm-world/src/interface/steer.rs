@@ -30,7 +30,11 @@ pub fn forget_presses(interface: &mut Interface) {
 }
 
 pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId]) {
-    let before = chosen_or_first(interface, overlay, choices);
+    let Some(before) = chosen_or_first(interface, overlay, choices) else {
+        // Without anything to choose, nothing is chosen, and no key does anything.
+        interface.overlay[overlay].chosen = None;
+        return;
+    };
     let mut chosen = before;
     let keys = interface.keys_for(overlay);
     let (goes_back, presses) = (
@@ -69,13 +73,15 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
     interface.overlay[overlay].chosen = Some(chosen);
 }
 
-/// What is chosen, or what is highest up if that is gone.
-fn chosen_or_first(interface: &Interface, overlay: EntityId, choices: &[EntityId]) -> EntityId {
+/// What is chosen, or what is highest up if that is gone. Nothing if there is nothing
+/// to choose.
+fn chosen_or_first(
+    interface: &Interface,
+    overlay: EntityId,
+    choices: &[EntityId],
+) -> Option<EntityId> {
     let chosen = interface.overlay[overlay].chosen.filter(|id| choices.contains(id));
-    let first = || highest(interface, choices.iter().copied());
-    // use_interface calls steer only for what top() handed out, and top() takes only an
-    // overlay whose choices are not empty, so there is always a first.
-    chosen.or_else(first).expect("the choices are not empty")
+    chosen.or_else(|| highest(interface, choices.iter().copied()))
 }
 
 /// The one that is highest up, and of those the one furthest left.

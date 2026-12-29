@@ -57,6 +57,8 @@ pub trait StateHash {
 /// Implements [`StateHash`] for a struct.
 ///
 /// Leaving out a field is a compile error, so new state cannot be forgotten.
+/// The fields must be listed in the order they are declared, because they are
+/// hashed in that order.
 ///
 /// ```
 /// struct Player { health: u8, score: u32 }

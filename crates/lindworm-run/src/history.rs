@@ -146,12 +146,13 @@ impl<G: Game> History<G> {
 
     /// How many ticks would be between two snapshots without the one in this place.
     fn gap_without(&self, place: usize) -> u32 {
+        assert!(place > 0, "nothing is before the first snapshot");
         self.snapshots[place + 1].tick() - self.snapshots[place - 1].tick()
     }
 
     /// The place of the last snapshot that is not after `tick`.
     fn last_before(&self, tick: u32) -> usize {
-        self.snapshots.partition_point(|snapshot| snapshot.tick() <= tick) - 1
+        self.snapshots.partition_point(|snapshot| snapshot.tick() <= tick).saturating_sub(1)
     }
 
     /// Repeats the ticks since the last snapshot, to end with the last good state
@@ -229,7 +230,7 @@ impl<G: Game> History<G> {
             *reopened = vec![snapshot.clone()];
         }
         let start = tick - (tick - snapshot.tick()) % SNAPSHOT_EVERY;
-        let mut place = reopened.partition_point(|state| state.tick() <= start) - 1;
+        let mut place = reopened.partition_point(|state| state.tick() <= start).saturating_sub(1);
         let mut state = reopened[place].clone();
         while state.tick() < start {
             let next = state.tick() + SNAPSHOT_EVERY;

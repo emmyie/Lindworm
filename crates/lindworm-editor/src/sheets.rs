@@ -163,7 +163,9 @@ impl Workspace {
             }
             (after != before).then_some(after)
         };
-        let is_changed = |file: &&String| rename(&self.code_text(file)).is_some();
+        let is_changed = |file: &&String| {
+            self.code_text(file).is_some_and(|text| rename(&text).is_some())
+        };
         let files: Vec<String> = self.code_files.iter().filter(is_changed).cloned().collect();
         if files.is_empty() {
             return Ok(Vec::new());
@@ -378,7 +380,7 @@ mod tests {
         bee.clips.push(Clip::new("fly", 0, 1));
         bench.workspace.set_sheet("Add animation", bee, None);
         bench.workspace.rename_clip("moth.png", "fly", "glide").unwrap();
-        assert!(bench.workspace.code_text("wings.rs").contains("play(\"fly\")"));
+        assert!(bench.workspace.code_text("wings.rs").unwrap().contains("play(\"fly\")"));
         let notice = &bench.workspace.notice.as_ref().unwrap().text;
         let expected = "bee.png has fly too, so the code still plays fly: wings.rs, line 3";
         assert_eq!(notice, expected);

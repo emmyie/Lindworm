@@ -146,7 +146,8 @@ impl Workspace {
         const MOST: usize = 6;
         let mut places = Vec::new();
         for file in &self.code_files {
-            let lines = mentions::unclear_lines(&self.code_text(file), name);
+            let Some(text) = self.code_text(file) else { continue };
+            let lines = mentions::unclear_lines(&text, name);
             places.extend(lines.into_iter().map(|line| format!("{file}, line {line}")));
         }
         if places.is_empty() {

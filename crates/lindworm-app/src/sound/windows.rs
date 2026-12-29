@@ -73,11 +73,16 @@ fn play_on_default(fill: &mut impl FnMut(&mut [[f32; 2]]) -> bool) -> Result<End
     // the sound alone, the format and the event live longer than the device uses them,
     // and between `GetBuffer` and `ReleaseBuffer` the frames belong to this function.
     unsafe {
-        // It is no problem if this was done before.
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // It is no problem if this was done before: that is S_FALSE, not an error.
+        let initialized = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if initialized.is_err() {
+            eprintln!("CoInitializeEx failed: {initialized}");
+        }
         // It has little to do, but that cannot wait. Without the right to this, a busy
         // computer makes gaps.
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        if let Err(error) = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) {
+            eprintln!("SetThreadPriority failed: {error}");
+        }
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;

@@ -403,9 +403,13 @@ fn keys_around(blocks: &Blocks, level: &InRegions, room: i32) -> (BTreeSet<Regio
     let mut keys = BTreeSet::new();
     let mut is_too_much = false;
     for ((low, high), most) in boxes {
+        // Rules can leave things where the land has nothing. These are always kept,
+        // even when the generated land around them does not fit.
+        let before = keys.len();
+        keys.extend(between(&blocks.regions.visited, low, high));
         if level.generator.is_some() {
             // There is land everywhere.
-            if !fits(level, keys.len(), most) {
+            if !fits(level, before, most) {
                 is_too_much = true;
                 continue;
             }
@@ -414,8 +418,6 @@ fn keys_around(blocks: &Blocks, level: &InRegions, room: i32) -> (BTreeSet<Regio
         } else if let Some(LandRef(land)) = &blocks.scenes.land {
             keys.extend(land.keys(&level.name, low, high));
         }
-        // Rules can leave things where the land has nothing.
-        keys.extend(between(&blocks.regions.visited, low, high));
     }
     (keys, is_too_much)
 }

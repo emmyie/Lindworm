@@ -95,11 +95,11 @@ impl Job {
             let mut program = command.spawn().map_err(|error| {
                 format!("Cannot run {}: {error}.", command.get_program().display())
             })?;
-            let asked_for = "a pipe was asked for";
-            let pipes =
-                (program.stdout.take().expect(asked_for), program.stderr.take().expect(asked_for));
+            let asked_for = || "a pipe was asked for".to_owned();
+            let stdout = program.stdout.take().ok_or_else(asked_for)?;
+            let stderr = program.stderr.take().ok_or_else(asked_for)?;
             current.program = Some(program);
-            pipes
+            (stdout, stderr)
         };
         let failed = |error: std::io::Error| error.to_string();
         // Both have to be read at once, or the program waits when one is full.
@@ -112,15 +112,19 @@ impl Job {
             let line = line.map_err(failed)?;
             let text = String::from_utf8_lossy(&line);
             if let Some(krate) = text.trim_start().strip_prefix("Compiling ") {
-                self.say(format!(
-                    "Building {}",
-                    krate.split(' ').next().expect("a split yields a first word")
-                ));
+                let name = krate
+                    .split(' ')
+                    .next()
+                    .ok_or_else(|| "a split yields a first word".to_owned())?;
+                self.say(format!("Building {name}"));
             }
             messages.extend(line);
             messages.push(b'\n');
         }
-        let stdout = reader.join().expect("reading does not panic").map_err(failed)?;
+        let stdout = reader
+            .join()
+            .map_err(|_| "reading the output panicked".to_owned())
+            .and_then(|result| result.map_err(failed))?;
         let program = lock(&self.current).program.take();
         let status = program.ok_or("The program is gone.")?.wait().map_err(failed)?;
         Ok(Output { status, stdout, stderr: messages })

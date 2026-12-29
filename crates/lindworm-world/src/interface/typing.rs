@@ -1,5 +1,7 @@
 //! Writes what the player types.
 
+use alloc::vec::Vec;
+
 use lindworm_sim::{EntityId, Fx};
 
 use super::steer::{BACK, PRESS, is_pressed, play_move};
@@ -36,8 +38,21 @@ fn end(entry: &mut Entry) {
 
 /// Writes one letter, or ends it. Returns whether the keys were for this and nothing else.
 pub fn write(interface: &mut Interface) -> bool {
-    let Some(id) = written(interface) else { return false };
-    let letter = interface.keys.letter();
+    // Every player writes into their own entry with their own keys, so loop over all of
+    // them, and not only over the first.
+    let writing: Vec<EntityId> =
+        interface.entry.iter().filter(|(_, entry)| entry.is_writing).map(|(id, _)| id).collect();
+    let mut is_only_writing = false;
+    for id in writing {
+        is_only_writing |= write_into(interface, id);
+    }
+    is_only_writing
+}
+
+/// Writes into the entry of `id`, or ends it. Returns whether the keys of whoever writes
+/// into it were for this and nothing else.
+fn write_into(interface: &mut Interface, id: EntityId) -> bool {
+    let letter = keys_of(interface, id).letter();
     if let Some(letter) = letter {
         interface.entry[id].write(letter);
         if let Some(overlay) = interface.overlay_of(id) {

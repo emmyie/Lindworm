@@ -25,12 +25,16 @@ impl Lock {
     /// If another editor has the project.
     pub fn take(root: &Path) -> Result<Lock, String> {
         let folder = Folder::working_folder_in(root);
-        if !root.join(SCENE_FILE).exists() || fs::create_dir_all(&folder).is_err() {
+        // Nothing is made in a folder that is no project yet.
+        if !root.join(SCENE_FILE).exists() {
             return Ok(Lock::default());
+        }
+        if let Err(error) = fs::create_dir_all(&folder) {
+            return Err(format!("Cannot make {}: {error}", folder.display()));
         }
         let file =
             File::options().write(true).create(true).truncate(false).open(folder.join("lock"));
-        let Ok(file) = file else { return Ok(Lock::default()) };
+        let file = file.map_err(|error| format!("Cannot open the lock in {}: {error}", folder.display()))?;
         match file.try_lock() {
             Ok(()) => Ok(Lock { file: Some(file) }),
             Err(TryLockError::WouldBlock) => {
@@ -43,7 +47,10 @@ impl Lock {
             }
             // Some file systems, such as network folders, cannot lock. Not opening a
             // project there at all would be worse than the chance of two editors.
-            Err(TryLockError::Error(_)) => Ok(Lock::default()),
+            Err(TryLockError::Error(error)) => {
+                eprintln!("Cannot lock the project in {}: {error}", root.display());
+                Ok(Lock::default())
+            }
         }
     }
 }

@@ -164,7 +164,7 @@ fn set_up(world: &mut World) {
     if world.camera.iter().next().is_some() {
         return;
     }
-    let scenario = SCENARIOS[SCENARIO.load(Relaxed)];
+    let scenario = SCENARIOS.get(SCENARIO.load(Relaxed)).unwrap_or(&NOTHING);
     let camera = world.objects.add("Camera");
     world.place.set(camera, Place::default());
     let height = Fx::int(scenario.height);
@@ -177,17 +177,17 @@ fn set_up(world: &mut World) {
         world.camera.set(small, Camera { height, part, ..Camera::default() });
     }
     if scenario.map > 0 {
-        add_map(world, scenario);
+        add_map(world, *scenario);
     }
-    add_things(world, scenario);
+    add_things(world, *scenario);
 }
 
 fn add_map(world: &mut World, scenario: Scenario) {
     let tiles = ["1", "2", "3", "4"].map(|tile| Tile::parse(tile).expect("a tile"));
     let mut cells = Cells::default();
     let mut random = 1_u64;
-    for y in -scenario.map / 2..scenario.map / 2 {
-        for x in -scenario.map / 2..scenario.map / 2 {
+    for y in -(scenario.map / 2)..scenario.map / 2 {
+        for x in -(scenario.map / 2)..scenario.map / 2 {
             random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             cells.set(Cell::new(x, y), Some(tiles[(random >> 62) as usize]));
         }
@@ -240,12 +240,13 @@ fn add_things(world: &mut World, scenario: Scenario) {
 
 /// Moves every second thing a little, so that frames between two ticks have to mix them.
 fn drift(world: &mut World) {
-    let scenario = SCENARIOS[SCENARIO.load(Relaxed)];
+    let scenario = SCENARIOS.get(SCENARIO.load(Relaxed)).unwrap_or(&NOTHING);
     if scenario.bodies {
         return;
     }
-    if scenario.pan > 0 {
-        let camera = world.objects.find("Camera").expect("the camera");
+    if scenario.pan > 0
+        && let Some(camera) = world.objects.find("Camera")
+    {
         let step = Vec2::new(Fx::int(scenario.pan), Fx::int(scenario.pan));
         world.place[camera].position += step;
     }

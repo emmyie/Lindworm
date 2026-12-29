@@ -66,6 +66,12 @@ impl Steady {
     pub fn smooth(&mut self, elapsed: Duration, refresh: Option<Duration>) -> Duration {
         let time = elapsed.as_secs_f64() + self.owed;
         let step = refresh.unwrap_or_default().as_secs_f64();
+        if step == 0.0 {
+            // No screen with even steps is known, so nothing is made even, but what was
+            // owed is paid out, so that no time is lost.
+            self.owed = 0.0;
+            return Duration::try_from_secs_f64(time.max(0.0)).unwrap_or(elapsed);
+        }
         let even = step * (time / step).round().max(1.0);
         self.owed = time - even;
         // Without a step, nothing is close.

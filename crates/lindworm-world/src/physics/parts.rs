@@ -68,11 +68,13 @@ fn part(
     half: Fine2,
     form: Option<(Fine2, Convex)>,
 ) -> Option<Part> {
+    let is_round = collider.form == Form::Round;
+    // A round collider is widened first, because widening can give it a size where
+    // there was none, such as a circle with size (2, 0).
+    let half = if is_round { half.widened() } else { half };
     if half.x == Fine::ZERO || half.y == Fine::ZERO {
         return None;
     }
-    let is_round = collider.form == Form::Round;
-    let half = if is_round { half.widened() } else { half };
     let mut offset = around.inner(place.position.into());
     let turn = turn(place.angle).wrapping_sub(around.turn);
     let convex = form.map(|(middle, form)| {

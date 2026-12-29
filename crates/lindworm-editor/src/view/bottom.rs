@@ -206,6 +206,9 @@ fn show_finding(
 
 /// The menu of a button that can repair something in several ways. The last one is to give up.
 fn choose(ui: &mut Ui, menu: Id, button: Rect, ways: &[(String, Repair)]) -> Option<Repair> {
+    if ways.is_empty() {
+        return None;
+    }
     let last = ways.len() - 1;
     let entry = |(number, (text, _)): (usize, &(String, Repair))| Entry {
         text: text.clone(),

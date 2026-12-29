@@ -287,7 +287,7 @@ fn search(workspace: &Workspace, wanted: &str, exactly: bool) -> Vec<Hit> {
         if hits.len() > MOST_HITS {
             break;
         }
-        let text = workspace.code_text(file);
+        let Some(text) = workspace.code_text(file) else { continue };
         for (number, line) in text.split('\n').enumerate() {
             for range in find(line, wanted, exactly) {
                 hits.push(Hit {
@@ -334,9 +334,12 @@ fn show_hits(workspace: &mut Workspace, ui: &mut Ui, area: Rect, state: &FindSta
             inside.cut_left(14.0);
             let skipped = hit.text.len() - hit.text.trim_start().len();
             let shown = &hit.text[skipped..];
-            let before = &hit.text[skipped..hit.range.start];
+            // A match can lie inside the leading whitespace, so clamp the range to what is shown.
+            let start = hit.range.start.max(skipped);
+            let end = hit.range.end.min(hit.text.len());
+            let before = &hit.text[skipped..start];
             let left = inside.left + ui.text_width(before, Style::SmallCode);
-            let found = &hit.text[hit.range.clone()];
+            let found = &hit.text[start..end];
             let width = ui.text_width(found, Style::SmallCode);
             if left + width < inside.right() {
                 let mark = Rect::new(left - 1.0, row.top + 2.0, width + 2.0, row.height - 4.0);

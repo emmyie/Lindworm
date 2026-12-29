@@ -56,9 +56,13 @@ fn closer(now: Fx, goal: Fx) -> Fx {
 
 /// Both are between 0 and 1.
 fn closer_by(now: Fx, goal: Fx, quickness: Fx) -> Fx {
-    let way = goal - now;
+    let way = goal.saturating_sub(now);
     // It arrives, and does not only get closer forever.
-    if way.abs() < fx!(0.02) { goal } else { now + way * quickness }
+    if way.max(-Fx::MAX).abs() < fx!(0.02) {
+        goal
+    } else {
+        now.saturating_add(way.saturating_mul(quickness))
+    }
 }
 
 /// Lets something glide to how it should look. As long as it looks like at first, rules can

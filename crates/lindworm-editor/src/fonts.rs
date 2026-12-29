@@ -114,14 +114,14 @@ mod tests {
         let before = bench.state();
         bench.workspace.rename_file("fonts/title.ttf", "large").unwrap();
         assert_eq!(field(&bench.workspace, "font"), "large.ttf");
-        assert!(bench.workspace.code_text("shop.rs").contains("\"large.ttf\""));
+        assert!(bench.workspace.code_text("shop.rs").unwrap().contains("\"large.ttf\""));
         assert!(bench.workspace.findings().is_empty());
         bench.workspace.save();
         bench.check_undo(&before);
 
         bench.workspace.rename_file("pictures/coin.png", "gem").unwrap();
         assert_eq!(field(&bench.workspace, "text"), "Pay 5 {gem.png}, {gem.png 0}");
-        assert!(bench.workspace.code_text("shop.rs").contains("\"5 {gem.png}\""));
+        assert!(bench.workspace.code_text("shop.rs").unwrap().contains("\"5 {gem.png}\""));
         assert!(bench.workspace.findings().is_empty());
     }
 

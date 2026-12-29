@@ -134,7 +134,9 @@ impl Index {
                 shared.store(now, Ordering::Release);
             }
         }
-        (shared.load(Ordering::Relaxed) == CURRENT).then_some(None)
+        // Acquire pairs with the Release store above: if this reads CURRENT, all writes
+        // to the nearby index that happened before the store are visible here.
+        (shared.load(Ordering::Acquire) == CURRENT).then_some(None)
     }
 
     #[cfg(test)]

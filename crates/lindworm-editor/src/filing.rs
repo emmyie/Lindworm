@@ -307,8 +307,11 @@ impl Workspace {
 
     /// Finds out which files, animations, scenes and actions the code names.
     pub fn look_at_code(&mut self) {
-        let texts: Vec<(String, String)> =
-            self.code_files.iter().map(|file| (file.clone(), self.code_text(file))).collect();
+        let texts: Vec<(String, String)> = self
+            .code_files
+            .iter()
+            .filter_map(|file| Some((file.clone(), self.code_text(file)?)))
+            .collect();
         self.code_mentions.refresh(texts.into_iter());
         let said = self.code_mentions.said().map(|(_, said)| said.words.clone());
         self.document.know_words_of_code(said.collect());
@@ -425,13 +428,20 @@ impl Workspace {
             if is_table {
                 (old, new) = (old.for_rows(), new.for_rows());
             }
-            let code = uses::rename(&content, &old, &new).unwrap_or(content);
             let makes = if own.components.contains(&own.module) {
                 Makes::Component
             } else if is_table {
                 Makes::Table(self.table(&own.module).map_or(Vec::new(), |table| table.rows.clone()))
             } else {
                 Makes::Nothing
+            };
+            let code = match uses::rename(&content, &old, &new) {
+                Some(renamed) => renamed,
+                // A plain code file has only a doc comment, so no name is in it.
+                None if matches!(makes, Makes::Nothing) => content,
+                None => {
+                    return Err(format!("Cannot rename in {path}: the old name was not found"));
+                }
             };
             let selection = std::mem::take(&mut self.selection);
             let made = self.new_module(&new, folder, code, makes);
@@ -511,18 +521,26 @@ impl Workspace {
         }
         let to = files::join(&folder, &format!("{}.rs", new.table));
         let mut changes = Vec::new();
+        let mut any_renamed = false;
         for file in &self.code_files {
             let path = format!("src/{file}");
             let before = self.folder.read(&path).map_err(|error| format!("{path}: {error}"))?;
             let mut after = uses::rename(&before, &old, &new);
+            if after.is_some() {
+                any_renamed = true;
+            }
             if path == MAIN_FILE && folder != "src" {
-                let mut listing = Listing::new(after.as_deref().unwrap_or(&before));
+                let base = after.as_deref().unwrap_or(&before);
+                let mut listing = Listing::new(base);
                 listing.set_file(&new.table, in_source(&to).unwrap_or(&to));
                 after = Some(listing.text());
             }
             if let Some(after) = after {
                 changes.push(FileChange::Write { path, before: Some(before), after });
             }
+        }
+        if !any_renamed {
+            return Err(format!("{} was not found in any code file", old.table));
         }
         changes.push(FileChange::Move { from: path.to_owned(), to: to.clone() });
         let scene = if own.components.contains(&old.table) {
@@ -558,8 +576,11 @@ impl Workspace {
     /// Puts a file or folder into another folder. Returns the new path.
     pub fn move_file(&mut self, path: &str, folder: &str) -> Result<String, String> {
         let name = files::name(path);
-        if files::parent(path) == folder || files::is_within(folder, path) {
+        if files::parent(path) == folder || path == folder {
             return Ok(path.to_owned());
+        }
+        if files::is_within(folder, path) {
+            return Err(format!("{name} cannot be moved into itself."));
         }
         if has_fixed_name(path) {
             return Err(keep_as_it_is(path));
@@ -816,7 +837,7 @@ impl Workspace {
             if own_code.iter().any(|own| own.file == *file) {
                 continue;
             }
-            let code = self.code_text(file);
+            let Some(code) = self.code_text(file) else { continue };
             let lines: usize = own_code.iter().map(|own| uses::count(&code, &own.module)).sum();
             let named = self
                 .code_mentions
@@ -1011,11 +1032,29 @@ const LONGEST_NAME: usize = 200;
 /// A name for a file or folder that is not code.
 pub fn checked_name(typed: &str) -> Result<&str, String> {
     let name = typed.trim();
-    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':', '"', '<', '>']) {
-        return Err("Use a name without dots at the start and without / \\ : \" < >.".to_owned());
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.contains(['/', '\\', ':', '"', '<', '>', '*', '?'])
+    {
+        return Err(
+            "Use a name without dots at the start and without / \\ : \" < > * ?.".to_owned()
+        );
     }
     if name.contains(char::is_control) {
         return Err("Use a name without line breaks and other invisible characters.".to_owned());
+    }
+    if name.ends_with(['.', ' ']) {
+        return Err("Use a name that does not end with a dot or a space.".to_owned());
+    }
+    // Windows keeps these names for devices, with any ending and in any case.
+    let upper = name.to_uppercase();
+    let stem = upper.split('.').next().unwrap_or(upper.as_str());
+    let reserved = [
+        "CON", "PRN", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if reserved.contains(&stem) {
+        return Err(format!("{name} is a name that Windows keeps for itself."));
     }
     // Systems take 255, and the ending has to fit as well.
     if name.len() > LONGEST_NAME {
@@ -1181,7 +1220,7 @@ mod tests {
                 }
                 Place::Row(table, row) => format!("{row} in {table}"),
                 Place::Code(file, line, _) => {
-                    let code = bench.workspace.code_text(&file);
+                    let code = bench.workspace.code_text(&file).unwrap_or_default();
                     format!("{file}: {}", code.lines().nth(line as usize - 1).unwrap().trim())
                 }
             });
@@ -1549,7 +1588,7 @@ mod tests {
         for keep in [Keep::Mine, Keep::Theirs] {
             workspace.show_code("sway.rs", None);
             workspace.code.current().unwrap().edit.insert("// mine\n");
-            let mine = workspace.code_text("sway.rs");
+            let mine = workspace.code_text("sway.rs").unwrap();
             fs::write(&path, "// theirs\n").unwrap();
             workspace.add_object("Other", None, [0.0, 0.0], Vec::new());
 
@@ -1565,10 +1604,10 @@ mod tests {
             assert!(workspace.is_saved());
             let kept = if keep == Keep::Mine { &mine } else { "// theirs\n" };
             assert_eq!(fs::read_to_string(&path).unwrap(), kept);
-            assert_eq!(workspace.code_text("sway.rs"), kept);
+            assert_eq!(workspace.code_text("sway.rs").as_deref(), Some(kept));
             if keep == Keep::Theirs {
                 workspace.code.current().unwrap().edit.undo();
-                assert_eq!(workspace.code_text("sway.rs"), mine);
+                assert_eq!(workspace.code_text("sway.rs").as_deref(), Some(mine.as_str()));
             }
         }
 
@@ -1590,12 +1629,12 @@ mod tests {
         let sway = workspace.folder.code_path("sway.rs");
         workspace.show_code("sway.rs", None);
         workspace.code.current().unwrap().edit.insert("// mine\n");
-        let mine = workspace.code_text("sway.rs").to_owned();
+        let mine = workspace.code_text("sway.rs").unwrap();
         fs::write(&sway, latin).unwrap();
         assert!(!workspace.save(), "it asks what to keep");
         workspace.resolve(Conflict::Code("sway.rs".to_owned()), Keep::Theirs);
         assert_eq!(
-            (fs::read(&sway).unwrap(), workspace.code_text("sway.rs")),
+            (fs::read(&sway).unwrap(), workspace.code_text("sway.rs").unwrap()),
             (latin.to_vec(), mine.clone())
         );
 
@@ -1603,7 +1642,7 @@ mod tests {
         let unsaved = Unsaved { scene: None, code: vec![("sway.rs".to_owned(), mine.clone())] };
         workspace.code.close(workspace.code.current);
         workspace.bring_back(&unsaved).unwrap();
-        assert_eq!(workspace.code_text("sway.rs"), mine);
+        assert_eq!(workspace.code_text("sway.rs").as_deref(), Some(mine.as_str()));
         assert!(!workspace.save());
         assert_eq!(fs::read(&sway).unwrap(), latin);
         workspace.resolve(Conflict::Code("sway.rs".to_owned()), Keep::Mine);

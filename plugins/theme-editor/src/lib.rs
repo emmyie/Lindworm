@@ -245,8 +245,18 @@ impl ThemeEditor {
         (name, label, most): (&str, &str, f32),
     ) {
         let text = host.themes.text().to_owned();
+        let theme = match Theme::parse(&text) {
+            Ok(theme) => theme,
+            Err(problem) => {
+                // A file that does not read cannot be changed here. The row is
+                // drawn disabled, and the problem is said out loud.
+                let mut row = rest.cut_top(ROW);
+                ui.text(row.cut_left(LABEL), label, Style::Body, ui.theme.faint);
+                host.complain(problem);
+                return;
+            }
+        };
         let mut row = self.show_label(ui, rest, host, (name, label), true);
-        let Ok(theme) = Theme::parse(&text) else { return };
         let normal = match name {
             "corner" => theme.corner,
             "gap" => theme.gap,
@@ -259,7 +269,9 @@ impl ThemeEditor {
         };
         let number = row.cut_right(34.0);
         ui.text_at(number, &write(value), Style::Small, ui.theme.muted, 1.0);
-        if let Some(part) = ui.slider(Id::new(("theme number", name)), row, value / most) {
+        if let Some(part) =
+            ui.slider(Id::new(("theme number", name)), row, (value / most).clamp(0.0, 1.0))
+        {
             self.change(ui, host, file::with(&text, name, &write(part * most)));
         }
     }

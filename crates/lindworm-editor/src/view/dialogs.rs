@@ -618,7 +618,7 @@ fn ask_about_deleting(
         area.cut_top(8.0);
         ui.paragraph(&mut area, &end, Style::Body, ui.theme.muted);
         let clicked = buttons_with(ui, area, &["Cancel", "Delete"], Button::Danger);
-        clicked.or(ui.input.key(Key::Enter).then_some(1))
+        clicked.or(ui.input.key(Key::Enter).then_some(0))
     });
     if ui.input.escape || answer == Some(0) {
         return None;

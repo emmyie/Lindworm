@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -57,12 +58,22 @@ struct Listed {
 struct Made {
     /// Of the document, and the name of the scene.
     scene: (u64, String),
-    closed: HashSet<(bool, u64)>,
+    /// A fingerprint of which rows are closed, to avoid cloning the set every frame.
+    closed: u64,
     search: String,
     /// How many objects the scene has.
     objects: usize,
     /// Of the running game, if the rows are about that.
     running: Option<Running>,
+}
+
+/// A fingerprint of a set of closed rows, for cheap comparison.
+fn fingerprint(closed: &HashSet<(bool, u64)>) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut entries: Vec<_> = closed.iter().collect();
+    entries.sort();
+    entries.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The objects of a running game.
@@ -672,7 +683,7 @@ fn listed_rows(workspace: &mut Workspace, is_running: bool) -> Rc<Vec<Row>> {
     let moment = workspace.run.moment().filter(|_| is_running);
     let made = Made {
         scene: (document.revision(), document.name().to_owned()),
-        closed: workspace.view.tree.closed.clone(),
+        closed: fingerprint(&workspace.view.tree.closed),
         search: searched(workspace),
         objects: document.scene().objects.len(),
         running: moment
@@ -742,6 +753,20 @@ fn nest(keys: &[(u64, Option<u64>)], is_closed: impl Fn(u64) -> bool) -> Vec<(us
         let parent = parent.filter(|parent| known.contains(parent));
         contents.entry(parent).or_default().push(place);
     }
+    // Find all places reachable from the root, ignoring whether rows are closed.
+    // What is not reachable is in a cycle and would silently vanish.
+    let mut reachable = vec![false; keys.len()];
+    let mut stack: Vec<usize> = contents.get(&None).into_iter().flatten().copied().collect();
+    while let Some(place) = stack.pop() {
+        if reachable[place] {
+            continue;
+        }
+        reachable[place] = true;
+        let key = keys[place].0;
+        if let Some(inside) = contents.get(&Some(key)) {
+            stack.extend(inside.iter().copied());
+        }
+    }
     // What comes next is at the end.
     let mut next = Vec::new();
     let outermost = contents.get(&None).into_iter().flatten();
@@ -753,6 +778,15 @@ fn nest(keys: &[(u64, Option<u64>)], is_closed: impl Fn(u64) -> bool) -> Vec<(us
         found.push((place, depth, inside.is_some()));
         if let Some(inside) = inside.filter(|_| !is_closed(key)) {
             next.extend(inside.iter().rev().map(|place| (*place, depth + 1)));
+        }
+    }
+    // Objects in cycles are not reached from the root. They are shown at the end,
+    // so that they do not silently vanish.
+    for (place, _) in keys.iter().enumerate() {
+        if !reachable[place] {
+            let key = keys[place].0;
+            let inside = contents.get(&Some(key));
+            found.push((place, 0, inside.is_some()));
         }
     }
     found

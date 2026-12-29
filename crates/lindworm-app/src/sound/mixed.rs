@@ -1,7 +1,7 @@
 //! A thread of its own mixes what the loudspeakers need next. It must not wait for a
 //! game that is busy, because everybody hears a gap.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -80,7 +80,10 @@ pub fn read(file: &[u8]) -> Result<Sound, String> {
 }
 
 fn lock(mixer: &Mutex<Mixer>) -> MutexGuard<'_, Mixer> {
-    mixer.lock().unwrap_or_else(PoisonError::into_inner)
+    mixer.lock().unwrap_or_else(|poisoned| {
+        eprintln!("A panic took the mixer of the sound with it; its state is used as it is.");
+        poisoned.into_inner()
+    })
 }
 
 /// Mixes until the [`Speakers`] are gone.

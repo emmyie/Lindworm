@@ -383,7 +383,7 @@ pub struct Traces {
 impl Traces {
     /// The last tick that it is about.
     pub fn last(&self) -> u32 {
-        (self.first + self.path.len() as u32).saturating_sub(1)
+        self.first.saturating_add(self.path.len() as u32).saturating_sub(1)
     }
 
     /// Adds the ticks that follow. If they do not fit to these, nothing changes, and it
@@ -419,7 +419,7 @@ impl Traces {
             (&one.component, &one.field, &one.axis) == (&other.component, &other.field, &other.axis)
         };
         self.object == next.object
-            && self.last() + 1 == next.first
+            && self.last().saturating_add(1) == next.first
             && self.fields.len() == next.fields.len()
             && self.fields.iter().zip(&next.fields).all(is_same)
     }

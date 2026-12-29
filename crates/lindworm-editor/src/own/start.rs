@@ -112,7 +112,7 @@ pub fn run_built(places: &Places, editor: &Path, project: Option<&Path>) -> Ende
         });
         match (result, note.take()) {
             (Ok(_), Word::Restart(next)) => project = next,
-            (Ok(status), word) if status.success() || word == Word::Nothing => {
+            (Ok(status), Word::Nothing) => {
                 let code = status.code().and_then(|code| u8::try_from(code).ok());
                 return Ended::Usually(code.map_or(ExitCode::FAILURE, ExitCode::from));
             }
@@ -179,9 +179,9 @@ mod tests {
         bench.pretend_to_build("rm \"$2\"; test \"$3\" = 'a b' && exit 7");
         let Ended::Usually(code) = run(&bench) else { panic!("it ended by itself") };
         assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::from(7)));
-        // Closed at once, but not because of a mistake.
+        // Exited at once without showing a window: it stopped at its start.
         bench.pretend_to_build("exit 0");
-        assert!(matches!(run(&bench), Ended::Usually(_)));
+        assert!(matches!(run(&bench), Ended::CannotRun { problem: Some(_), .. }));
 
         bench.pretend_to_build("exit 1");
         assert!(matches!(run(&bench), Ended::CannotRun { problem: Some(_), .. }));

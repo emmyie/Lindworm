@@ -49,7 +49,9 @@ pub fn set_motion(sheet: &mut Sheet, tiles: impl IntoIterator<Item = i32>, motio
     sheet.motions.clear();
     for (tile, motion) in all {
         let last = sheet.motions.last_mut();
-        if let Some(last) = last.filter(|it| it.last + 1 == tile && Motion::of(it) == motion) {
+        if let Some(last) =
+            last.filter(|it| it.last.checked_add(1) == Some(tile) && Motion::of(it) == motion)
+        {
             last.last = tile;
             continue;
         }

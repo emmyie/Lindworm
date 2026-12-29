@@ -33,10 +33,16 @@ fn folders() -> impl Iterator<Item = PathBuf> {
 
 fn find_in(name: &str, mut folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
     let file = format!("{name}{}", env::consts::EXE_SUFFIX);
-    // An empty entry would mean the folder that the editor happens to be in.
+    let current = env::current_dir().ok();
     folders.find_map(|folder| {
+        // A relative entry, including an empty one, starts at the current folder.
+        let folder = if folder.is_absolute() {
+            folder
+        } else {
+            current.as_ref()?.join(&folder)
+        };
         let program = folder.join(&file);
-        (folder.is_absolute() && program.is_file()).then_some(program)
+        program.is_file().then_some(program)
     })
 }
 

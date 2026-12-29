@@ -1,7 +1,7 @@
 //! Changes to the files of a project. Each of them can be taken back, except
 //! deleting what was too large to keep.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use std::{fs, io};
 
@@ -140,24 +140,40 @@ impl Kept {
 
 fn list(folder: &Folder, path: &str) -> Result<Listed, String> {
     let (mut folders, mut files) = (Vec::new(), Vec::new());
-    let mut waiting = vec![path.to_owned()];
-    while let Some(path) = waiting.pop() {
-        let place = folder.path(&path);
-        let problem = |error: io::Error| format!("{path}: {error}");
-        let data = fs::metadata(&place).map_err(problem)?;
-        if !data.is_dir() {
-            files.push((path, data));
-            continue;
-        }
-        for entry in fs::read_dir(&place).map_err(problem)? {
-            let name = entry.map_err(problem)?.file_name();
-            waiting.push(join(&path, &name.to_string_lossy()));
-        }
-        folders.push(path);
-    }
+    list_into(folder, path, &mut Vec::new(), &mut folders, &mut files)?;
     folders.sort();
     files.sort_by(|(a, _), (b, _)| a.cmp(b));
     Ok((folders, files))
+}
+
+fn list_into(
+    folder: &Folder,
+    path: &str,
+    inside: &mut Vec<PathBuf>,
+    folders: &mut Vec<String>,
+    files: &mut Vec<(String, fs::Metadata)>,
+) -> Result<(), String> {
+    let place = folder.path(path);
+    let problem = |error: io::Error| format!("{path}: {error}");
+    let data = fs::metadata(&place).map_err(problem)?;
+    if !data.is_dir() {
+        files.push((path.to_owned(), data));
+        return Ok(());
+    }
+    // A link can lead back to a folder around this one, which would never end.
+    let real = place.canonicalize().map_err(problem)?;
+    if inside.iter().any(|around| around.starts_with(&real)) {
+        return Ok(());
+    }
+    inside.push(real);
+    for entry in fs::read_dir(&place).map_err(problem)? {
+        let name = entry.map_err(problem)?.file_name();
+        let child = join(path, &name.to_string_lossy());
+        list_into(folder, &child, inside, folders, files)?;
+    }
+    folders.push(path.to_owned());
+    inside.pop();
+    Ok(())
 }
 
 fn size(files: &[(String, fs::Metadata)]) -> u64 {

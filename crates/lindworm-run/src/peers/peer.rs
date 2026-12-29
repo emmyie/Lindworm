@@ -83,7 +83,7 @@ where
 
     /// The last tick that was done without any guess before it.
     fn confirmed(&self) -> u32 {
-        self.sim.tick() - self.ahead.len() as u32
+        self.sim.tick().saturating_sub(self.ahead.len() as u32)
     }
 
     /// The ticks of inputs that it has of every other player.
@@ -212,6 +212,8 @@ fn part<T: Clone>(all: &[T], first: u32) -> Vec<T> {
 }
 
 /// Adds what is new of a part that begins at `first`, if nothing is missing before it.
+/// A part that begins after a gap is dropped without a word. That is on purpose: the
+/// sender tells everything again in a later message, and nothing is done with half a part.
 fn append<T: Clone>(all: &mut Vec<T>, first: u32, part: &[T]) {
     if let Some(known) = all.len().checked_sub(first as usize) {
         all.extend(part.iter().skip(known).cloned());
