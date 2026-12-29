@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Table, Vec2};
 
+pub(crate) use cells::FURTHEST;
 pub(crate) use cells::Reader;
 pub use cells::{Cell, Cells, CellsWriter, Tile};
 pub use form::{Edge, TileForm, edges};
@@ -127,6 +128,10 @@ pub fn cell_center(world: &impl Project, map: EntityId, cell: Cell) -> Vec2 {
 /// The same for a map with this grid, at this place, with tiles of this size.
 pub(crate) fn center_in(grid: Grid, place: &Place, size: Vec2, cell: Cell) -> Vec2 {
     if grid != Grid::Square {
+        // The quarters are shifted into a Fine, which loses the bits above 2^31. A cell
+        // further out than a map can hold is cut to the furthest one, so that it looks
+        // strange rather than coming back as another cell, as the square way below does.
+        let cell = Cell::new(cell.x.clamp(-FURTHEST, FURTHEST), cell.y.clamp(-FURTHEST, FURTHEST));
         let [x, y] = grid.middle(cell).map(|quarters| Fine::ratio(quarters, 4));
         return place.point(Fine2::new(x * size.x.into(), y * size.y.into()).to_vec());
     }
@@ -207,5 +212,24 @@ pub fn set_tile(world: &mut impl Project, map: EntityId, cell: Cell, new: Paint)
     let sheet = sheet_of(sheets, &map.picture);
     if let Err(kind) = paint(&mut map.cells, sheet, &[(cell, new)]) {
         panic!("{} has no kind of tiles called `{kind}`", map.picture.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cell beyond the furthest one a map can hold is cut to it on every grid, so that
+    /// the quarters cannot lose bits when they are shifted into a Fine.
+    #[test]
+    fn a_cell_beyond_the_furthest_is_cut_to_it() {
+        let place = Place::default();
+        let size = Vec2::new(Fx::ONE, Fx::ONE);
+        let far = Cell::new(i32::MAX, i32::MIN);
+        let cut = Cell::new(FURTHEST, -FURTHEST);
+        for grid in [Grid::HexagonRows, Grid::HexagonColumns, Grid::Isometric, Grid::IsometricRows]
+        {
+            assert_eq!(center_in(grid, &place, size, far), center_in(grid, &place, size, cut));
+        }
     }
 }

@@ -244,6 +244,20 @@ impl FieldValue for Option<EntityId> {
         if text.is_empty() {
             return Some(None);
         }
+        // As `to_text` writes it: the id in the scene as hex, or the name of an object that
+        // the rules added, in quotes. Only objects without an id in the scene are written
+        // as a name, so only those are counted, away ones included as `to_text` sees them;
+        // and only when exactly one has the name, because the text cannot say which one it
+        // means and reading it back must not silently point at another one.
+        if let Some(name) = text.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
+            let mut found = objects
+                .iter_all()
+                .filter(|(_, object)| object.scene_id.is_none() && object.name == name);
+            return match (found.next(), found.next()) {
+                (Some((id, _)), None) => Some(Some(id)),
+                _ => None,
+            };
+        }
         let id = u32::from_str_radix(text, 16).ok()?;
         objects.known(id).map(Some)
     }
@@ -297,5 +311,33 @@ mod tests {
             let angle = Angle::from_raw(raw);
             assert_eq!(Angle::from_text(&angle.to_text(&objects), &objects), Some(angle));
         }
+    }
+
+    /// An object that the rules added has no id in the scene, so its name is written in
+    /// quotes, and read back the same way.
+    #[test]
+    fn an_object_without_an_id_in_the_scene_is_its_name_in_quotes() {
+        let mut objects = Objects::new();
+        let id = objects.add("hero");
+        let some = Some(id);
+        let text = some.to_text(&objects);
+        assert_eq!(text, "\"hero\"");
+        assert_eq!(Option::<EntityId>::from_text(&text, &objects), Some(some));
+        assert_eq!(Option::<EntityId>::from_text("", &objects), Some(None));
+        assert_eq!(Option::<EntityId>::from_text("\"nobody\"", &objects), None);
+        // An object of a scene is written as its id, not as a name, so a scene object of
+        // the same name is not counted.
+        let of_scene = objects.add("hero");
+        objects.get_mut(of_scene).unwrap().scene_id = Some(7);
+        assert_eq!(Option::<EntityId>::from_text("\"hero\"", &objects), Some(some));
+        // An away object is seen, as `to_text` sees it.
+        objects.set_away(id, true);
+        assert_eq!(some.to_text(&objects), "\"hero\"");
+        assert_eq!(Option::<EntityId>::from_text("\"hero\"", &objects), Some(some));
+        objects.set_away(id, false);
+        // Two objects without an id in the scene of one name: the text cannot say which
+        // one it means, so it is refused rather than silently pointing at another one.
+        objects.add("hero");
+        assert_eq!(Option::<EntityId>::from_text("\"hero\"", &objects), None);
     }
 }

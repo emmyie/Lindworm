@@ -380,12 +380,17 @@ impl Sheet {
             }
             (0, "animation") => self.clips.push(Clip::new(rest, 0, 0)),
             (0, "solid") => self.read_solid(rest)?,
-            (0, "important") => self.important.extend(frames(rest)?),
+            (0, "important") => {
+                let already = u32::try_from(self.important.len()).unwrap_or(u32::MAX);
+                self.important.extend(frames(rest, already)?);
+            }
             (0, "map_color") => {
                 let (color, tiles) =
                     rest.split_once(' ').ok_or("expected a color and its tiles")?;
                 let color = Color::parse(color).ok_or("expected a color such as ff8800")?;
-                self.map_colors.extend(frames(tiles)?.into_iter().map(|number| (number, color)));
+                let already = u32::try_from(self.map_colors.len()).unwrap_or(u32::MAX);
+                self.map_colors
+                    .extend(frames(tiles, already)?.into_iter().map(|number| (number, color)));
             }
             (0, "moving") => self.motions.push(motion(rest)?),
             (0, "kind") if self.kind(rest).is_some() => {
@@ -439,17 +444,33 @@ impl Sheet {
     fn read_solid(&mut self, text: &str) -> Result<(), &'static str> {
         let (name, tiles) = text.split_once(' ').ok_or("expected a form and its tiles")?;
         let form = TileForm::named(name).ok_or("there is no solid form with this name")?;
-        self.forms.extend(frames(tiles)?.into_iter().map(|number| (number, form)));
+        let already = u32::try_from(self.forms.len()).unwrap_or(u32::MAX);
+        self.forms.extend(frames(tiles, already)?.into_iter().map(|number| (number, form)));
         Ok(())
     }
 }
 
-/// Tiles such as `0-3 7`.
-fn frames(text: &str) -> Result<Vec<i32>, &'static str> {
+/// Tiles such as `0-3 7`. `already` is how many tiles the list already holds that this
+/// line adds to: each list of a picture (`important`, `map_color`, the solid forms) holds
+/// at most MOST_LISTED tiles in all, however many lines add to it, so that one short line
+/// cannot fill the memory.
+fn frames(text: &str, already: u32) -> Result<Vec<i32>, &'static str> {
+    /// As numbers this is 32 MB, and a BTreeSet or BTreeMap of them takes several times
+    /// that. It covers a picture of 2048 x 2048 tiles. A pick, easy to change.
+    const MOST_LISTED: u32 = 8_388_608;
     let mut found = Vec::new();
+    let mut total = already;
     for tiles in text.split_whitespace() {
         let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
-        found.extend(frame(first)?..=frame(last)?);
+        let (first, last) = (frame(first)?, frame(last)?);
+        if last < first {
+            return Err("expected a range that goes up, such as `0-3`");
+        }
+        total = total.saturating_add((last - first + 1) as u32);
+        if total > MOST_LISTED {
+            return Err("expected fewer tiles in one picture");
+        }
+        found.extend(first..=last);
     }
     Ok(found)
 }
@@ -487,6 +508,9 @@ fn motion(text: &str) -> Result<TileMotion, &'static str> {
     };
     let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
     let (first, last, step) = (frame(first)?, frame(last)?, frame(step)?);
+    if last < first {
+        return Err("expected a range that goes up, such as `64-67`");
+    }
     let frames =
         frames.parse().ok().filter(|frames| (1..=Sheet::MOST * Sheet::MOST).contains(frames));
     let speed = Fx::parse(speed).filter(|speed| *speed >= Fx::ZERO).ok_or(EXPECTED)?;
@@ -555,6 +579,12 @@ kind water
             ("solid full", "expected a form and its tiles"),
             ("solid round 1", "there is no solid form with this name"),
             ("solid full 1-x", "expected the number of a frame, counted from 0"),
+            ("important 5-2", "expected a range that goes up, such as `0-3`"),
+            ("important 0-9999999", "expected fewer tiles in one picture"),
+            (
+                "moving 5-2 frames 4 step 4 speed 6",
+                "expected a range that goes up, such as `64-67`",
+            ),
             ("  tile 1 ### ### ###", "expected a `kind` first"),
             ("kind 3", "expected a name without quotes or backslashes that starts with no digit"),
             ("kind a\n  tile 1 ###", "expected nine signs, such as `... ### ###`"),
@@ -573,5 +603,18 @@ kind water
         let swaps = sheet.swaps(200_000_000);
         assert_eq!(swaps.len(), 1);
         assert_eq!(swaps[0].by, i32::MAX);
+    }
+
+    /// Lines that are each within the bound together list too many tiles.
+    #[test]
+    fn too_many_tiles_in_one_picture_are_refused() {
+        let text = "lindworm-frames 1\n\nimportant 0-5000000\nimportant 5000001-10000000\n";
+        let error = Sheet::parse("land.png", text).unwrap_err();
+        assert_eq!(error.problem, "expected fewer tiles in one picture");
+        // Each line alone is within the bound.
+        for line in ["important 0-5000000", "important 5000001-10000000"] {
+            let text = format!("lindworm-frames 1\n\n{line}\n");
+            assert!(Sheet::parse("land.png", &text).is_ok(), "{line}");
+        }
     }
 }

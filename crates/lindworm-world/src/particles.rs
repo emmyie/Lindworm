@@ -13,7 +13,7 @@ use crate::drawing::Layer;
 use crate::interface::Area;
 use crate::picture::length;
 use crate::rebuild::Rebuild;
-use crate::timer::ticks_of;
+use crate::timer::{LONGEST, LONGEST_LIFE, ticks_of};
 use crate::trail::{follow_all, let_trails_loose};
 use crate::tween::tint;
 use crate::{
@@ -195,11 +195,6 @@ const MOST_A_TICK: u32 = 1_000_000;
 /// memory that one scene value or one rule can take (about 224 MB). Emitters
 /// multiply this, so a game that means to flood still can, deliberately.
 const MOST_ALIVE: u32 = 4_000_000;
-
-/// No particle lives longer, which is more than nine hours. An object with `ahead` goes through
-/// all of its ticks when it is made.
-const LONGEST_LIFE: Fx = Fx::int(32_767);
-const LONGEST: u32 = LONGEST_LIFE.floor() as u32 * TICKS_PER_SECOND;
 
 /// What a number is drawn for, so that a fast particle is not always a large one too.
 #[derive(Clone, Copy)]

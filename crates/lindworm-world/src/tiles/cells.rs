@@ -12,7 +12,7 @@ use crate::{FieldValue, Kind, Objects, Sheet};
 
 /// Cells further away than this do not exist. Four times as much still fits into the numbers of
 /// the physics, which count hexagons and diamonds in quarters.
-const FURTHEST: i32 = 500_000_000;
+pub(crate) const FURTHEST: i32 = 500_000_000;
 /// A map holds at most this many chunks, which is what memory it takes: a chunk is
 /// 1 KB, and up to 4 KB more for the block and the field around it when no other
 /// chunk shares them. 131,072 chunks are therefore at most about 670 MB, however
@@ -88,6 +88,14 @@ impl Tile {
         }
         let flip = bits >> NUMBER_BITS & 1 == 1;
         let turns = (bits >> (NUMBER_BITS + 1)) as u8;
+        // Bits that no writer makes are refused, so that they cannot sit in a map and come
+        // back changed. `to_bits` clamps the number to one below the square of
+        // [`Sheet::MOST`] and writes the turns modulo 6; [`Tile::parse`] refuses the number
+        // from the square on and the turns from 6 on. The stored word is the number plus
+        // one, so its bound is the square itself.
+        if number > (Sheet::MOST * Sheet::MOST) as u32 || turns >= 6 {
+            return None;
+        }
         Some(Tile { number: number as i32 - 1, flip, turns })
     }
 
@@ -421,6 +429,11 @@ impl Cells {
             if place != 0 || is_empty || !Cells::is_possible(first) {
                 return None;
             }
+            // A word that no writer makes is refused with the whole map, so that it cannot
+            // sit in a chunk where reading skips it and writing drops it silently.
+            if tiles.iter().any(|bits| *bits != 0 && Tile::from_bits(*bits).is_none()) {
+                return None;
+            }
             // As when parsing, a new chunk counts towards the bound, and not only cells.
             if cells.chunks.get(key).is_none() && cells.chunks.len() >= most {
                 return None;
@@ -728,6 +741,28 @@ mod tests {
         assert_eq!(Tile::parse(&format!("{most}")), Some(Tile::new(most)));
         assert_eq!(Tile::parse(&format!("{}", most + 1)), None);
         assert_eq!(Tile::parse("3t6"), None);
+    }
+
+    /// Bits that no writer makes are refused, so that they cannot come back changed: the
+    /// number above the square of [`Sheet::MOST`], which `to_bits` clamps and `parse`
+    /// refuses, and the turns 6 and 7, which `to_bits` writes modulo 6. A chunk holding
+    /// one is refused whole.
+    #[test]
+    fn bits_that_no_writer_makes_are_refused() {
+        let too_many = (Sheet::MOST * Sheet::MOST + 1) as u32;
+        assert_eq!(Tile::from_bits(too_many), None);
+        assert_eq!(Tile::from_bits(too_many | 1u32 << NUMBER_BITS), None, "with the flip");
+        for turns in [6u32, 7] {
+            let bits = Tile::new(1).to_bits() | (turns << (NUMBER_BITS + 1));
+            assert_eq!(Tile::from_bits(bits), None, "turns {turns}");
+        }
+        let mut sound = vec![0u32; 256];
+        sound[0] = Tile::new(1).to_bits();
+        assert!(Cells::from_chunks([(Cell::new(0, 0), sound)]).is_some());
+        let mut garbage = vec![0u32; 256];
+        garbage[0] = Tile::new(1).to_bits();
+        garbage[3] = too_many;
+        assert_eq!(Cells::from_chunks([(Cell::new(0, 0), garbage)]), None);
     }
 
     /// What [`Cells::parse`] has to give: one cell after the other.

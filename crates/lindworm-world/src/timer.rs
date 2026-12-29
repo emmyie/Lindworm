@@ -10,6 +10,13 @@ use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table};
 
 use crate::{Animation, Component, FieldValue, Kind, Objects, Particles, TICKS_PER_SECOND};
 
+/// How long the life of particles and of trails can be at most, which is more than nine
+/// hours. Beyond it a value looks strange rather than filling the memory. A `Timer` can
+/// hold more; this bound is for the lists that grow with the time.
+pub(crate) const LONGEST_LIFE: Fx = Fx::int(32_767);
+/// The same in ticks, and the most an object with `ahead` goes through when it is made.
+pub(crate) const LONGEST: u32 = LONGEST_LIFE.floor() as u32 * TICKS_PER_SECOND;
+
 /// Counts down to zero, such as the time until the next shot.
 ///
 /// ```

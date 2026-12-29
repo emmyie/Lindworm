@@ -7,7 +7,7 @@ use lindworm_sim::{EntityId, Fx, Vec2, hash_fields};
 
 use crate::interface::Area;
 use crate::particles::{Emitting, Left, Spot};
-use crate::timer::ticks_of;
+use crate::timer::{LONGEST, ticks_of};
 use crate::tween::tint;
 use crate::{Color, Component, Place, fx};
 
@@ -97,7 +97,9 @@ impl Trail {
     }
 
     fn life(&self) -> u32 {
-        ticks_of(self.life)
+        // No longer than [LONGEST](crate::timer::LONGEST), as with particles: a life that is
+        // out of range would keep a knot for every tick and fill the memory.
+        ticks_of(self.life).min(LONGEST)
     }
 
     /// Goes on by one tick. Nothing if the object is gone.
@@ -190,5 +192,22 @@ pub(crate) fn let_trails_loose(world: &mut Emitting) {
 impl fmt::Debug for Way {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} points", self.knots.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A life out of range is cut to the longest one, so that the knots cannot fill the
+    /// memory; a life within it stays as it is.
+    #[test]
+    fn a_life_out_of_range_is_cut_to_the_longest() {
+        let trail = Trail { life: fx!(1000000), ..Trail::default() };
+        assert_eq!(trail.life(), LONGEST);
+        let trail = Trail { life: fx!(0.3), ..Trail::default() };
+        assert_eq!(trail.life(), ticks_of(fx!(0.3)));
+        let trail = Trail { life: fx!(0), ..Trail::default() };
+        assert_eq!(trail.life(), 0);
     }
 }
