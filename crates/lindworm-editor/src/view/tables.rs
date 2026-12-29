@@ -538,12 +538,12 @@ fn show_base(
     let others = rows.rows.iter().filter(|row| !rows.builds_on(&row.name, name));
     let names = std::iter::once("").chain(others.map(|row| row.name.as_str()));
     let names: Vec<String> = names.map(str::to_owned).collect();
-    let entry = |name: &String| Entry {
+    let base_entry = |name: &String| Entry {
         icon: (*name == base).then_some(Icon::Check),
         text: if name.is_empty() { "Nothing".to_owned() } else { name.clone() },
         ..Entry::default()
     };
-    let entries: Vec<Entry> = names.iter().map(entry).collect();
+    let entries: Vec<Entry> = names.iter().map(base_entry).collect();
     let chosen = names[ui.menu(id, cell, &entries)?].clone();
     Some(Done::Base(Some(chosen).filter(|name| !name.is_empty())))
 }

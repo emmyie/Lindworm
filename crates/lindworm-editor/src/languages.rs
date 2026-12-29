@@ -555,6 +555,11 @@ object 00000001 Language
         assert_eq!(languages[0].texts["Off"].words, "Uit");
         assert_eq!((languages[1].code.as_str(), languages[1].texts.len()), ("fr", 1));
 
+        // A spreadsheet pads its cells with spaces, and they are trimmed away.
+        let (languages, count) = from_sheet("text\tnl\n Off \t Uit \n", &scene).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(languages[0].texts["Off"].words, "Uit");
+
         assert!(from_sheet("Play\tSpeel\n", &scene).is_err());
         assert!(from_sheet("text\tDutch words\nPlay\tSpeel\n", &scene).is_err());
     }

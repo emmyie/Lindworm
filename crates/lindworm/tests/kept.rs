@@ -70,7 +70,8 @@ fn walk(ticks: u32) -> String {
 #[test]
 fn a_crash_comes_at_the_same_tick() {
     let run = kept_run::<World>(&walk(100), &scenes().actions).unwrap();
-    // 3 units at 6 per second take half a second, so the crash is at tick 90 exactly.
+    // 3 units at 6 per second take half a second, but a step of 6/60 rounds down
+    // in Fx, so the 31st moving step is the one that reaches 3: tick 90.
     let crash = play(&run).unwrap_err().to_string();
     assert!(crash.contains("at tick 90"), "{crash}");
     assert!(crash.contains("it fell off"), "{crash}");

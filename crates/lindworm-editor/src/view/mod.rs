@@ -467,11 +467,11 @@ fn action_menu(
     if !ui.is_open(id) {
         return None;
     }
-    let entry = |(action, separate): &(Action, bool)| Entry {
+    let action_entry = |(action, separate): &(Action, bool)| Entry {
         separate: *separate,
         ..entry_for(workspace, ActionInfo::of(*action))
     };
-    let entries: Vec<Entry> = list.iter().map(entry).collect();
+    let entries: Vec<Entry> = list.iter().map(action_entry).collect();
     ui.menu(id, anchor, &entries).map(|chosen| list[chosen].0)
 }
 

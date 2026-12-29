@@ -13,7 +13,8 @@ use super::layout::Layout;
 use super::tileset::Sets;
 use super::{FLAGS, load_beside};
 use crate::import::model::{
-    Field, Object, Outline, Placed, Source, color_with_alpha_first, flag, list, number, text, whole,
+    Field, Object, Outline, Placed, Source, class_of, color_with_alpha_first, flag, list, number,
+    text, whole,
 };
 
 /// What a layer of objects brings for its objects.
@@ -38,11 +39,7 @@ impl Layered<'_> {
     ) -> Result<Option<Object>, String> {
         let (values, shown) = self.complete(object, templates, source)?;
         let id = whole(&values, "id").unwrap_or(0);
-        let mut class = [text(&values, "type"), text(&values, "class")]
-            .into_iter()
-            .find(|class| !class.is_empty())
-            .unwrap_or_default()
-            .to_owned();
+        let mut class = class_of(&values);
         let mut properties = list(&values, "properties").to_vec();
         if let Some((set, tile, _)) = shown {
             let set = self.sets.get(set);
