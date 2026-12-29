@@ -1238,8 +1238,8 @@ macro_rules! __world {
 
             /// The cheapest way from one cell of a map to another, over the sides of cells,
             /// without the first one. `cost` says what it takes to step into a cell, at
-            /// least 1, or `None` if one cannot. The way stays among the tiles of the map
-            /// and one cell around them.
+            /// least 1, or `None` if one cannot. The way stays among the tiles of the map,
+            /// the cells it starts and ends in, and one cell around them.
             #[allow(dead_code, reason = "not every game needs it")]
             #[track_caller]
             pub fn cell_route(

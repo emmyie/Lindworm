@@ -241,7 +241,17 @@ impl Scene {
             let (objects, regions) = (scene.objects, scene.regions);
             Ok::<Scene, String>(Scene { objects, regions, ..Scene::default() })
         };
-        let mut all = read(MAIN, main)?;
+        let parsed = Scene::parse(main).map_err(|error| format!("{MAIN}.scene: {error}"))?;
+        let mut all = Scene {
+            objects: parsed.objects,
+            regions: parsed.regions,
+            // `write_as` puts the level line into the scene text, and neither a
+            // `with_*` method nor a parameter of `gather` puts it back, so `gather`
+            // keeps it. Game settings, actions, tables and languages come from files
+            // of their own; sheets and other scenes are parameters here.
+            level: parsed.level,
+            ..Scene::default()
+        };
         for (name, text) in others.iter().filter(|(name, _)| *name != MAIN) {
             all.others.push(((*name).to_owned(), read(name, text)?));
         }

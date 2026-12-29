@@ -184,6 +184,26 @@ fn scenes_travel_as_one_text() {
     assert_eq!(error, "lamp.scene: line 1: expected `lindworm-scene 1`");
 }
 
+/// The level that is open at the start stands in the main scene file, and no
+/// `with_*` method puts it back, so `gather` must keep it.
+#[test]
+fn gather_keeps_the_level_of_the_main_scene() {
+    let main = "lindworm-scene 1\n\nlevel cave\n\nobject 00000001 Camera\n  place\n  camera\n";
+    let gathered = Scene::gather(main, &[], &[]).unwrap();
+    assert_eq!(gathered.level.as_deref(), Some("cave"));
+    // Without a level line, there is none.
+    let gathered = Scene::gather("lindworm-scene 1\n", &[], &[]).unwrap();
+    assert_eq!(gathered.level, None);
+    // A level line in another scene does not become the one of the main scene.
+    let other = "lindworm-scene 1\n\nlevel field\n\nobject 00000001 Rock\n  place\n";
+    let gathered = Scene::gather(main, &[("field", other)], &[]).unwrap();
+    assert_eq!(gathered.level.as_deref(), Some("cave"));
+    assert_eq!(gathered.other("field").unwrap().level, None);
+    // A damaged main scene is reported with its own name.
+    let error = Scene::gather("moth", &[], &[]).unwrap_err();
+    assert_eq!(error, "main.scene: line 1: expected `lindworm-scene 1`");
+}
+
 #[test]
 fn every_copy_has_its_own_parts_and_values() {
     let mut world = world();
