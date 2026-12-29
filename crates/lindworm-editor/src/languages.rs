@@ -601,5 +601,12 @@ object 00000001 Language
         assert_eq!(state(&workspace.document.all().languages[0], "New"), State::Done);
         workspace.translate("nl", "New", "");
         assert_eq!(state(&workspace.document.all().languages[0], "New"), State::Missing);
+        // A target that already has words is left alone, and so is the giver.
+        workspace.translate("nl", "Old", "Oud");
+        workspace.translate("nl", "New", "Nieuw");
+        workspace.give_words_to("Old", "New");
+        let dutch = &workspace.document.all().languages[0];
+        assert_eq!(dutch.texts["Old"].words, "Oud");
+        assert_eq!(dutch.texts["New"].words, "Nieuw");
     }
 }

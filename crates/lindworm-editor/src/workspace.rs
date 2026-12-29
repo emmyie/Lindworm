@@ -731,7 +731,7 @@ impl Workspace {
         let measured = self.run.speed().total_of_last(ADVICE_TICKS);
         let tick_ms = measured.map(|(average, ..)| average);
         // A second of a run changes little.
-        let of = (self.document.revision(), measured.map(|(_, tick, _)| tick / 60));
+        let of = (self.document.revision(), measured.map(|(_, tick, _)| tick / TICKS_PER_SECOND));
         if let Some((known, advice)) = &*self.advised.borrow()
             && *known == of
         {

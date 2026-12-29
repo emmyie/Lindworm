@@ -3,6 +3,7 @@
 use lindworm_ui::{Button, Entry, Icon, Id, Key, ROW, Rect, Style, Ui};
 use lindworm_world::{Language, is_language_code};
 
+use super::entry;
 use super::search::go_to;
 use super::tables::{BESIDE, SCROLL_BAR, Sideways};
 use crate::languages::{Said, State, open_texts, state, to_sheet};
@@ -183,8 +184,6 @@ pub fn language_menu(workspace: &Workspace, ui: &mut Ui, menu: Id, anchor: Rect)
 }
 
 fn show_more(workspace: &mut Workspace, ui: &mut Ui, menu: Id, button: Rect) {
-    let entry =
-        |icon, text: &str| Entry { icon: Some(icon), text: text.into(), ..Entry::default() };
     let entries = [
         entry(Icon::Copy, "Copy everything for a spreadsheet"),
         entry(Icon::Languages, "Paste translations from a spreadsheet"),

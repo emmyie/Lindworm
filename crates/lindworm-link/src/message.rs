@@ -833,7 +833,15 @@ mod tests {
 
     #[test]
     fn every_grid_is_sent_and_read_back() {
-        for grid in Grid::ALL {
+        // All of them by name, so that one missing from Grid::ALL fails here.
+        let all = [
+            Grid::Square,
+            Grid::HexagonRows,
+            Grid::HexagonColumns,
+            Grid::Isometric,
+            Grid::IsometricRows,
+        ];
+        for grid in all {
             let bytes = postcard::to_stdvec(&SentGrid(grid)).unwrap();
             assert_eq!(postcard::from_bytes::<SentGrid>(&bytes).unwrap(), SentGrid(grid));
         }

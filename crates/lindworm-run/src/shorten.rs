@@ -458,4 +458,18 @@ mod tests {
         let held = |pads: &[Pads]| pads.iter().filter(|pads| **pads != Pads::default()).count();
         assert_eq!(held(&little), 1, "only the two keys are left");
     }
+
+    #[test]
+    fn a_panicking_work_is_not_left_quiet() {
+        let panicked = panic::catch_unwind(|| {
+            quietly(|| {
+                assert!(QUIET.get());
+                assert!(HUSHED.load(Ordering::Relaxed) >= 1);
+                panic!("x");
+            });
+        })
+        .is_err();
+        assert!(panicked);
+        assert!(!QUIET.get(), "the guard puts the reporting back");
+    }
 }
