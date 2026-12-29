@@ -27,12 +27,40 @@ test: -p lindworm-world --test ways a_way_over_cells_takes_the_cheapest_ground
 <<<
             let far = far + u64::from(price.max(1));
             if take(&mut known, next, far, cell) {
-                open.push(Reverse((far + left(next), far, next)));
+                // Bounded by construction: the search stops at the bound.
 ---
             let _ = price;
             let far = far + 1;
             if take(&mut known, next, far, cell) {
-                open.push(Reverse((far + left(next), far, next)));
+                // Bounded by construction: the search stops at the bound.
+>>>
+
+=== a-search-goes-one-cell-past-its-bound
+The search over cells stops at its bound, not one cell past it
+test: -p lindworm-world --test ways a_search_without_end_is_cut_at_the_bound
+@ crates/lindworm-world/src/tiles/reach.rs
+<<<
+                if asked >= MOST_ASKED {
+                    break 'search;
+                }
+---
+                if asked > MOST_ASKED {
+                    break 'search;
+                }
+>>>
+
+=== a-way-that-is-too-long-says-it-is-empty
+A way that is cut at the bound says there is an empty one, not that there is none
+test: -p lindworm-world --test ways a_search_without_end_is_cut_at_the_bound
+@ crates/lindworm-world/src/tiles/reach.rs
+<<<
+                if asked >= MOST_ASKED {
+                    return None;
+                }
+---
+                if asked >= MOST_ASKED {
+                    return Some(Vec::new());
+                }
 >>>
 
 === two-walkers-who-are-held-up-push-each-other-alike

@@ -9,7 +9,9 @@ use lindworm::{
     AtEnd, Body, Collider, EntityId, Follower, Form, Game, Layers, Others, Pad, Pathfinder, Place,
     Rail, Rng, StateHash, Tick, Track,
 };
-use lindworm::{Cell, Fx, Grid, RouteEnd, Scene, Sheet, Tile, TileForm, Tiles, Vec2, fx, vec2};
+use lindworm::{
+    Cell, Fx, Grid, MOST_ASKED, RouteEnd, Scene, Sheet, Tile, TileForm, Tiles, Vec2, fx, vec2,
+};
 use lindworm_run::Recording;
 
 lindworm::project! {
@@ -634,7 +636,7 @@ fn a_way_over_cells_takes_the_cheapest_ground() {
     let land = Land::new(Grid::Square, 10, 10, walls);
     let (from, to) = (Cell::new(1, 4), Cell::new(7, 4));
     let way = land.world.cell_route(land.map, from, to, |cell| price(&land, cell)).unwrap();
-    // Around the swamp is two steps longer and cheaper than through it.
+    // Around the swamp is six steps longer and cheaper than through it.
     assert_eq!(way.len(), 12, "{way:?}");
     assert!(way.iter().all(|cell| price(&land, *cell) == Some(1)));
     assert_eq!(way.last(), Some(&to));
@@ -655,6 +657,20 @@ fn the_cells_in_reach_are_those_that_the_points_pay_for() {
     let hexagons = Land::new(Grid::HexagonRows, 10, 10, BTreeSet::new());
     let around = hexagons.world.cells_in_reach(hexagons.map, Cell::new(3, 3), 1, |_| Some(1));
     assert_eq!(around.len(), 6);
+}
+
+/// A search that would never end is cut at the bound, rather than searching forever and
+/// filling the memory: points without end and a cost that lets every cell in.
+#[test]
+fn a_search_without_end_is_cut_at_the_bound() {
+    let land = Land::new(Grid::Square, 10, 10, BTreeSet::new());
+    let reached = land.world.cells_in_reach(land.map, Cell::new(0, 0), u32::MAX, |_| Some(1));
+    let count = u32::try_from(reached.len()).unwrap_or(u32::MAX);
+    assert_eq!(count, MOST_ASKED - 1, "all but the cell it starts in");
+    // A way over an open board far larger than the bound gives up and says there is none.
+    let far = Cell::new(2000, 2000);
+    let way = land.world.cell_route(land.map, Cell::new(0, 0), far, |_| Some(1));
+    assert_eq!(way, None);
 }
 
 #[test]

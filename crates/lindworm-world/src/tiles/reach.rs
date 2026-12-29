@@ -10,6 +10,12 @@ use lindworm_sim::EntityId;
 use super::{Cell, Grid, grid_of};
 use crate::{Blocks, Project};
 
+/// The most cells a search looks at. A game that asks for everything — points without end,
+/// or a cost that lets every cell in — gets an answer that looks strange rather than a
+/// search that never ends and fills the memory. No turn-based game comes near this: it is
+/// a thousand times the reach of a piece with many points.
+pub const MOST_ASKED: u32 = 1_048_576;
+
 /// The cells that a way can lead over: those of the map that have tiles and one cell around
 /// them, and those around the ends.
 struct Board {
@@ -52,6 +58,9 @@ fn take(known: &mut Known, to: Cell, far: u64, from: Cell) -> bool {
     is_better
 }
 
+/// The cheapest way between two cells, without the first one, or `None` if there is none.
+/// The way stays on the board around the map and the ends. If the search looks at
+/// [`MOST_ASKED`] cells, it gives up and says there is no way, rather than searching forever.
 #[track_caller]
 pub fn cell_route(
     world: &impl Project,
@@ -64,6 +73,7 @@ pub fn cell_route(
     let left = |cell: Cell| u64::from(board.grid.distance(cell, to).unsigned_abs());
     let mut known = Known::from([(from, (0, from))]);
     let mut open = BinaryHeap::from([Reverse((left(from), 0, from))]);
+    let mut asked = 1u32;
     while let Some(Reverse((_, far, cell))) = open.pop() {
         if cell == to {
             let mut way = Vec::new();
@@ -82,6 +92,11 @@ pub fn cell_route(
             let Some(price) = cost(next) else { continue };
             let far = far + u64::from(price.max(1));
             if take(&mut known, next, far, cell) {
+                // Bounded by construction: the search stops at the bound.
+                asked += 1;
+                if asked >= MOST_ASKED {
+                    return None;
+                }
                 open.push(Reverse((far + left(next), far, next)));
             }
         }
@@ -89,6 +104,10 @@ pub fn cell_route(
     None
 }
 
+/// Every cell that can be reached from one cell with so many points, with what it takes to
+/// get there, row by row from the lower left. Cells outside of the map are reached too, if
+/// the cost lets them in. If the search looks at [`MOST_ASKED`] cells, it gives what it has
+/// found, rather than searching forever.
 #[track_caller]
 pub fn cells_in_reach(
     world: &impl Project,
@@ -102,7 +121,8 @@ pub fn cells_in_reach(
     let grid = grid_of(sheets, &tiles[map]);
     let mut known = Known::from([(from, (0, from))]);
     let mut open = BinaryHeap::from([Reverse((0, from))]);
-    while let Some(Reverse((far, cell))) = open.pop() {
+    let mut asked = 1u32;
+    'search: while let Some(Reverse((far, cell))) = open.pop() {
         if known.get(&cell).is_some_and(|(best, _)| *best < far) {
             continue;
         }
@@ -110,6 +130,11 @@ pub fn cells_in_reach(
             let Some(price) = cost(next) else { continue };
             let far = far + u64::from(price.max(1));
             if far <= u64::from(points) && take(&mut known, next, far, cell) {
+                // Bounded by construction: the search stops at the bound.
+                asked += 1;
+                if asked >= MOST_ASKED {
+                    break 'search;
+                }
                 open.push(Reverse((far, next)));
             }
         }

@@ -94,6 +94,8 @@ impl StateHash for Touches {
             asleep.hash_into(hasher);
         }
         // Nothing is added while there is no rope, so that games without keep their hashes.
+        // The tag is four bytes at a fixed place in the order, so it needs no length before
+        // it, unlike the names in regions, which have one.
         for (object, cord) in cords.iter() {
             hasher.write(b"rope");
             object.hash_into(hasher);
@@ -177,6 +179,8 @@ impl StateHash for Hold {
         angle.hash_into(hasher);
         push.hash_into(hasher);
         if *kind == HoldKind::Rail {
+            // Four bytes at a fixed place in the order, so it needs no length before it,
+            // like the `b"rope"` tag above.
             hasher.write(b"rail");
         }
         if *others != [Fine::ZERO; 3] {

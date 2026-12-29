@@ -49,10 +49,10 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [Random numbers](../tools/faults/planted/random.txt) | 5 | A very wide range uses up two random numbers |
 | [Failed runs that are made shorter](../tools/faults/planted/shorten.txt) | 4 | A shorter run that only breaks a check takes the place of a crash |
 | [Pauses, timers and music](../tools/faults/planted/time.txt) | 9 | A pause begins in the middle of a tick |
-| [Ways around walls, and walkers that get past each other](../tools/faults/planted/ways.txt) | 8 | A wide walker squeezes through a narrow door |
+| [Ways around walls, and walkers that get past each other](../tools/faults/planted/ways.txt) | 10 | A wide walker squeezes through a narrow door |
 | [Ropes, and the motors, limits and breaking of hinges and rails](../tools/faults/planted/joints.txt) | 6 | The force of a motor has no limit |
-| [What rests far from all players, and levels loaded in regions](../tools/faults/planted/resting.txt) | 5 | A new object rests because the one that had its place did |
-| **All** | **354** | |
+| [What rests far from all players, and levels loaded in regions](../tools/faults/planted/resting.txt) | 7 | A new object rests because the one that had its place did |
+| **All** | **358** | |
 
 The tests notice all of them.
 

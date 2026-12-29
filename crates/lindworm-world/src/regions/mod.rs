@@ -229,8 +229,12 @@ impl Left {
             cells.hash_into(&mut hasher);
         }
         self.away.hash_into(&mut hasher);
+        // Every list with its length before it, as [`Vec`] hashes it.
+        u32::try_from(self.values.len()).unwrap_or(u32::MAX).hash_into(&mut hasher);
         for stored in &self.values {
-            hasher.write(stored.table.as_bytes());
+            // With its length before it, as every list is, so that two names cannot hash
+            // as one another's tail.
+            stored.table.as_bytes().hash_into(&mut hasher);
             stored.hash.hash_into(&mut hasher);
         }
         self.hash = hasher.finish();
@@ -273,18 +277,21 @@ impl Regions {
 impl StateHash for Regions {
     fn hash_into(&self, hasher: &mut StateHasher) {
         let Some(level) = &self.level else { return };
-        hasher.write(level.name.as_bytes());
+        // With its length before it, as [`String`] hashes it.
+        level.name.hash_into(hasher);
         level.side.hash_into(hasher);
         if level.generator.is_some() {
             level.seed.hash_into(hasher);
         }
-        for key in &self.active {
-            key.hash_into(hasher);
-        }
+        // Every list with its length before it, as [`Vec`] hashes it, so that the parts of
+        // the state cannot hash as one another's tails.
+        self.active.hash_into(hasher);
+        u32::try_from(self.asked.len()).unwrap_or(u32::MAX).hash_into(hasher);
         for (key, due) in &self.asked {
             key.hash_into(hasher);
             due.hash_into(hasher);
         }
+        u32::try_from(self.visited.len()).unwrap_or(u32::MAX).hash_into(hasher);
         for (key, left) in self.visited.iter() {
             key.hash_into(hasher);
             left.hash.hash_into(hasher);

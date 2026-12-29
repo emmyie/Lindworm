@@ -296,6 +296,22 @@ fn a_world_without_regions_has_the_state_that_it_always_had() {
     assert_eq!(one, other);
 }
 
+/// The hash of a world with a level in regions, pinned so that a change to how that state is
+/// hashed — the lengths before the names and before the lists — is noticed.
+#[test]
+fn the_hash_of_a_world_in_regions_is_pinned() {
+    let mut world = Recording::<World>::new(0, &scene(leaving())).first_state().game().clone();
+    let chest = chest_at(&world, 0).expect("the chest");
+    // The camera moves away, so that region (0,0) is put away with the values of its chest
+    // and region (10,0) arrives; the hash covers `Left::hashed` and the lengths before the
+    // names in it as well.
+    look_at(&mut world, THERE);
+    run(&mut world, 40);
+    assert!(world.objects.is_away(chest), "the region was put away, or the pin is vacuous");
+    assert!(world.__regions.is_on(), "the level is in regions, or the pin is vacuous");
+    assert_eq!(hash(&world), 0x33a2_1d2b_92e4_5aaf, "{:#x}", hash(&world));
+}
+
 #[test]
 fn a_run_with_regions_can_be_rewound_and_rebuilt() {
     for game in [GameSettings::default(), leaving()] {

@@ -66,7 +66,12 @@ pub struct Interface<'a> {
 }
 
 impl Interface<'_> {
-    /// The overlay around an object, or itself.
+    /// The overlay an object belongs to for what the player does: itself if it is one, else
+    /// the innermost one around it through the parents. Overlays stack as siblings, by layer
+    /// and by when they were opened, and only the highest one with choices reacts; an object
+    /// that several overlays contain through their parents belongs to the innermost of them.
+    /// Whether that one is also the highest depends on the layers the scene gives them.
+    /// [`overlay_around`] answers the outermost instead, for drawing.
     fn overlay_of(&self, id: EntityId) -> Option<EntityId> {
         if self.overlay.has(id) {
             return Some(id);
@@ -502,7 +507,12 @@ pub fn player_of_overlay(blocks: &Blocks, id: EntityId) -> Option<i32> {
     overlay_around(blocks, id).map(|overlay| overlay.player)
 }
 
-/// The overlay that an object is in.
+/// The outermost overlay that an object is in, through itself and its parents, for how high
+/// it is drawn and which player's view it is in: everything an overlay contains is drawn at
+/// the height of the outermost overlay around it. Overlays that a button opens stack above by
+/// layer instead of by place (see the manual), so the outermost differs from the innermost
+/// only in a scene that puts an overlay inside another by hand; [`Interface::overlay_of`]
+/// answers the innermost for input.
 pub fn overlay_around<'a>(blocks: &Blocks<'a>, id: EntityId) -> Option<&'a Overlay> {
     // Most of what is drawn in a game without any is asked this.
     blocks.overlay.iter().next()?;
