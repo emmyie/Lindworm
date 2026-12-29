@@ -224,15 +224,18 @@ impl Settings {
     pub(crate) fn first(game: &GameSettings) -> Settings {
         let GameSettings { full_screen, vsync, fps_cap, smooth_edges, .. } = *game;
         let GameSettings { resolution, whole_pixels, low_latency, background_fps_cap, .. } = *game;
+        // Cut to what [`numbers`](Self::numbers) writes and [`set_number`](Self::set_number)
+        // reads, so that a value out of range does not change silently across a save and a
+        // load. The fields stay public, so rules can still write anything into them.
         Settings {
             full_screen,
-            resolution,
+            resolution: resolution.clamp(0, i16::MAX.into()),
             vsync,
-            fps_cap,
+            fps_cap: fps_cap.clamp(0, Settings::MOST_FPS),
             smooth_edges,
             whole_pixels,
             low_latency,
-            background_fps_cap,
+            background_fps_cap: background_fps_cap.clamp(0, Settings::MOST_FPS),
             ..Settings::default()
         }
     }
@@ -429,6 +432,29 @@ mod tests {
         let mut read = Chosen::first(&game);
         read.read("setting 0 full_screen").unwrap();
         assert_eq!(read, chosen);
+    }
+
+    /// A setting of the game that is out of range is cut where it enters, so that writing
+    /// it down and reading it back does not change it silently.
+    #[test]
+    fn a_setting_of_the_game_out_of_range_is_cut_where_it_enters() {
+        let game = GameSettings {
+            resolution: 100_000,
+            fps_cap: 100_000,
+            background_fps_cap: -5,
+            ..GameSettings::default()
+        };
+        let settings = Settings::first(&game);
+        assert_eq!(settings.resolution, i32::from(i16::MAX));
+        assert_eq!(settings.fps_cap, Settings::MOST_FPS);
+        assert_eq!(settings.background_fps_cap, 0);
+        let mut read = Settings::default();
+        for (name, value) in settings.numbers() {
+            read.set_number(name, value).unwrap();
+        }
+        assert_eq!(read.resolution, settings.resolution);
+        assert_eq!(read.fps_cap, settings.fps_cap);
+        assert_eq!(read.background_fps_cap, settings.background_fps_cap);
     }
 
     /// The hash of the settings as they were in 0.1.7.
