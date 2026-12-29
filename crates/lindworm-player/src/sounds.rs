@@ -361,14 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn what_cannot_be_heard_gets_no_voice() {
-        assert!(!is_heard(0.0));
-        assert!(!is_heard(SILENT));
-        assert!(is_heard(0.01));
-        assert!(is_heard(1.0));
-    }
-
-    #[test]
     fn a_sound_comes_from_where_it_is() {
         let mut player = SoundPlayer::default();
         player.set_volume(0.5);

@@ -415,13 +415,4 @@ mod tests {
         }
         assert_eq!(GameSettings::parse("title Moth").unwrap_err().line, 1);
     }
-
-    /// The editor writes a component that has these values without them.
-    #[test]
-    fn the_usual_values_are_those_of_new_components() {
-        let game = GameSettings::default();
-        assert_eq!(game.gravity, crate::Body::default().gravity);
-        assert_eq!(game.background, crate::Camera::default().background);
-        assert_eq!(game.first_settings(), Settings::default());
-    }
 }

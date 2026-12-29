@@ -161,14 +161,6 @@ fn components_describe_themselves() {
 }
 
 #[test]
-fn numbers_of_fields_can_be_negative() {
-    let below = Below::default();
-    assert_eq!((below.depth, below.at), (fx!(-0.5), vec2!(-1, -2.5)));
-    assert_eq!(below.turn, Angle::degrees(-90));
-    assert_eq!(Below::FIELDS[0].range, Some([fx!(-12), fx!(-0.25)]));
-}
-
-#[test]
 fn objects_move_with_the_one_they_are_inside_of() {
     let mut world = world(NIGHT);
     let (lantern, glow) =

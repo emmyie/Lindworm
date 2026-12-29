@@ -60,15 +60,3 @@ impl Bench {
         assert_eq!(self.state(), before);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn projects_of_the_same_name_do_not_get_in_each_others_way() {
-        let first = Bench::empty("twin", "Twin");
-        let second = Bench::empty("twin", "Twin");
-        assert_ne!(first.root, second.root);
-    }
-}

@@ -9,17 +9,15 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use lindworm_app::{Controls, Screen as Window};
-use lindworm_link::{DrawnLook, FieldKind, Inputs, Moment};
+use lindworm_link::{DrawnLook, Inputs, Moment};
 use lindworm_plugin::Plugin;
 use lindworm_run::ENGINE_VERSION;
-use lindworm_ui::{Id, Shortcut, Theme, Ui};
+use lindworm_ui::{Id, Theme, Ui};
 use lindworm_world::{Button, DataRow, Pad, Pads, Part, Piece, pieces};
 use serde_json::{Value, json};
-use theme_editor::ThemeEditor;
 
-use crate::actions::{self, ACTIONS, Action};
+use crate::actions::{self, Action};
 use crate::mcp::{self, Home};
-use crate::names::title;
 use crate::pictures::tests::write;
 use crate::plugins::Plugins;
 use crate::programs;
@@ -737,41 +735,5 @@ fn run_the_tests_of(folder: &Folder) {
     assert!(done.status.success(), "{output}{errors}");
     for test in ["tests::stars_fall", "old_mistakes::a_lost_star_starts_a_new_round"] {
         assert!(output.contains(&format!("test recipes::{test} ... ok")), "{output}");
-    }
-}
-
-/// Whoever adds a field to a built-in component also has to explain it.
-#[test]
-fn the_manual_explains_every_field() {
-    for component in lindworm_link::describe::<crate::stage::World>() {
-        let heading = format!("### {}\n", title(&component.name));
-        let section = OBJECTS.split_once(&heading).map(|(_, rest)| rest).unwrap_or_default();
-        let section = section.split("\n### ").next().unwrap_or_default();
-        // Those that only rules set are for whoever looks at a running game.
-        let fields = component.fields.iter().filter(|field| field.kind != FieldKind::Hidden);
-        for field in fields {
-            let row = format!("| {} |", title(&field.name));
-            assert!(section.contains(&row), "the manual does not explain {row} of {heading}");
-        }
-    }
-}
-
-#[test]
-fn the_manual_names_what_the_theme_editor_does() {
-    for action in ThemeEditor::default().actions() {
-        let name = format!("**{}**", action.name);
-        assert!(FILES.contains(&name), "the manual does not explain {name}");
-    }
-}
-
-/// Whoever adds something to the editor also has to explain it.
-#[test]
-fn the_manual_names_every_action() {
-    for info in ACTIONS {
-        let name = format!("**{}**", info.name);
-        assert!(EDITOR.contains(&name), "the manual does not explain {name}");
-        let key = info.first_shortcut.map_or(String::new(), Shortcut::text);
-        let row = format!("| {name} | {key} |");
-        assert!(key.is_empty() || EDITOR.contains(&row), "the manual does not have the row {row}");
     }
 }

@@ -160,17 +160,9 @@ fn recording(seed: u64, ticks: u32) -> Recording<World> {
 /// One test for each world, so that they run at the same time.
 #[test]
 fn each_tick_ends_as_if_nothing_had_been_remembered() {
-    check_rebuild(&recording(1, 400), 1).unwrap();
-}
-
-#[test]
-fn another_world_ends_as_if_nothing_had_been_remembered() {
-    check_rebuild(&recording(2, 400), 1).unwrap();
-}
-
-#[test]
-fn a_third_world_ends_as_if_nothing_had_been_remembered() {
-    check_rebuild(&recording(3, 400), 1).unwrap();
+    for seed in 1..=3 {
+        check_rebuild(&recording(seed, 400), 1).unwrap();
+    }
 }
 
 #[test]

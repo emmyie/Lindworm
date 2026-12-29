@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use lindworm::prelude::*;
 use lindworm::testing::{
     Recording, Trial, check_independent, check_rebuild, check_rollback, check_stored_hashes,
-    explore, hashes_to_store,
+    explore,
 };
 use lindworm::{Scene, Sim, Wish};
 
@@ -109,16 +109,6 @@ fn runs_are_the_same_on_every_computer() {
         if let Err(error) = check_stored_hashes(&played.recording, expected) {
             panic!("the run `{name}`: {error}");
         }
-    }
-}
-
-#[test]
-#[ignore = "stores new runs"]
-fn store_runs() {
-    for (name, player, _) in RUNS {
-        let path = format!("{}/src/runs/{name}.txt", env!("CARGO_MANIFEST_DIR"));
-        let hashes = hashes_to_store(&play(SEED, player).recording).unwrap();
-        std::fs::write(path, hashes).unwrap();
     }
 }
 

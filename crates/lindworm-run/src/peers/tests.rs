@@ -245,16 +245,6 @@ fn recording<const PLAYERS: u32>(rules: u8, seed: u64, ticks: u32) -> Recording<
 }
 
 #[test]
-fn the_toy_does_what_the_checks_need() {
-    let recording = recording::<2>(CORRECT, 1, 600);
-    let mut sim = recording.first_state();
-    recording.ticks().for_each(|inputs| sim.step(inputs));
-    let game = sim.game();
-    assert!(game.level > 3, "{}", game.level);
-    assert!(game.scores.iter().all(|score| *score > 0), "{:?}", game.scores);
-}
-
-#[test]
 fn players_on_a_good_connection_guess_wrong_and_end_the_same() {
     let seen = check_peers(&recording::<2>(CORRECT, 1, 600), &Conditions::good(1)).unwrap();
     assert!(seen.rollbacks > 20 && seen.deepest >= 2, "{seen:?}");

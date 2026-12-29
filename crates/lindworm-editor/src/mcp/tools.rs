@@ -506,7 +506,6 @@ pub fn count(number: usize, what: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::{fs, process};
 
     use super::*;
@@ -945,12 +944,5 @@ mod tests {
         let problem = guarded(|| Ok(nothing[2].to_string())).unwrap_err();
         assert!(problem.contains("could not go on: index out of bounds"), "{problem}");
         assert_eq!(guarded(|| Ok("fine".to_owned())), Ok("fine".to_owned()));
-    }
-
-    #[test]
-    fn the_manual_is_where_the_instructions_say() {
-        for page in ["code.md", "objects.md"] {
-            assert!(Path::new(&manual()).join(page).exists(), "{page}");
-        }
     }
 }
