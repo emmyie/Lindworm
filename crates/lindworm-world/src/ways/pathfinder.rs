@@ -843,10 +843,8 @@ fn step(
     wanted = moved(wanted, others.push);
     let walk = &mut walker.walk;
     // In a crowd that stands where it wants to go, it is as near as it gets.
-    let aim_is_near = at.is_within(
-        stops_at.saturating_add(mover.radius.saturating_mul(Fx::int(8))),
-        walk.aim,
-    );
+    let aim_is_near =
+        at.is_within(stops_at.saturating_add(mover.radius.saturating_mul(Fx::int(8))), walk.aim);
     if aim_is_near && others.is_beside_arrived {
         walk.phase = Phase::There;
         walk.pace = Vec2::ZERO;

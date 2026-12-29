@@ -224,9 +224,8 @@ fn about_grid(grid: Grid) -> &'static str {
 
 /// Four numbers, or null for tiles that do not stick out of their cells.
 pub fn ground_of(value: &Value) -> Result<Option<Ground>, String> {
-    let wrong = || {
-        "ground is null or four numbers of pixels: left, bottom, width and height".to_owned()
-    };
+    let wrong =
+        || "ground is null or four numbers of pixels: left, bottom, width and height".to_owned();
     if value.is_null() {
         return Ok(None);
     }

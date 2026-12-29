@@ -77,9 +77,8 @@ pub fn run_with(mark: &str, own: &[Named]) -> ExitCode {
     let mut arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     // The program that waits for this one names the file for it first.
     let is_told = arguments.len() > 1 && arguments[0] == Path::new(NOTE);
-    let note = is_told.then(|| {
-        Note::at(&arguments.drain(..2).nth(1).expect("the note names its file"))
-    });
+    let note =
+        is_told.then(|| Note::at(&arguments.drain(..2).nth(1).expect("the note names its file")));
     let places = Places::find();
     let editor = plain_editor(places.as_ref());
     let running = Running { editor, mark: Some(mark.to_owned()), note };

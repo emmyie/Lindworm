@@ -54,8 +54,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
     let offers_new = typed.is_empty() || !is_known;
 
     let rows = own.len() + blocks.len() + usize::from(offers_new);
-    let headings = [&own, &blocks].iter().filter(|group| !group.is_empty()).count()
-        + usize::from(offers_new);
+    let headings =
+        [&own, &blocks].iter().filter(|group| !group.is_empty()).count() + usize::from(offers_new);
     let height = rows as f32 * TALL_ROW + headings as f32 * HEADING + 82.0;
     let size = [WIDTH, height.min(500.0)];
     let chosen = ui.menu_area(menu(), anchor, size, |ui, area| {

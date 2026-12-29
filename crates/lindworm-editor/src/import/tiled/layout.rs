@@ -90,9 +90,7 @@ impl Layout {
     pub fn cell(&self, x: i64, y: i64) -> Cell {
         let height = self.size[1];
         let [x, y] = match self.grid {
-            Grid::Square | Grid::Isometric => {
-                [x, height.saturating_sub(1).saturating_sub(y)]
-            }
+            Grid::Square | Grid::Isometric => [x, height.saturating_sub(1).saturating_sub(y)],
             Grid::HexagonRows | Grid::IsometricRows => [x, self.first.saturating_sub(y)],
             Grid::HexagonColumns => {
                 [x.saturating_add(self.first), height.saturating_sub(1).saturating_sub(y)]
