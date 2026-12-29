@@ -52,9 +52,9 @@ pub fn show(saved: &Saved, text: &mut Text) {
     }
 }
 
-/// Minutes, seconds and tenths of a number of ticks, such as `2:31.4`. A second has 60.
+/// Minutes, seconds and tenths of a number of ticks, such as `2:31.4`.
 pub fn clock(ticks: i32) -> String {
-    let tenths = ticks / 6;
+    let tenths = ticks / (TICKS_PER_SECOND as i32 / 10);
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 

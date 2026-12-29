@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn every_grid_is_sent_and_read_back() {
-        // All of them by name, so that one missing from Grid::ALL fails here.
+        // All of them by name, and the same list as Grid::ALL.
         let all = [
             Grid::Square,
             Grid::HexagonRows,
@@ -841,6 +841,7 @@ mod tests {
             Grid::Isometric,
             Grid::IsometricRows,
         ];
+        assert_eq!(all, Grid::ALL);
         for grid in all {
             let bytes = postcard::to_stdvec(&SentGrid(grid)).unwrap();
             assert_eq!(postcard::from_bytes::<SentGrid>(&bytes).unwrap(), SentGrid(grid));
