@@ -218,6 +218,13 @@ pub struct Painting {
 }
 
 impl PaintState {
+    /// Whether a stroke goes on right now, from pressing the button to letting go of it.
+    /// While it does, the game is sent the scene once when the stroke ends, and not
+    /// with every step of it.
+    pub fn is_stroking(&self) -> bool {
+        self.stroke.is_some()
+    }
+
     /// How many tiles a map has, while a stroke changes it.
     pub fn tiles_while_painting(&self, map: u32) -> Option<usize> {
         let stroke = self.stroke.as_ref()?;
@@ -796,6 +803,7 @@ mod tests {
     use std::time::Duration;
 
     use lindworm_app::{Controls, Screen};
+    use lindworm_link::Inputs;
     use lindworm_ui::{Input, Theme};
 
     use super::*;
@@ -810,6 +818,11 @@ mod tests {
     struct Painter {
         bench: Bench,
         ui: Ui,
+        /// Whether the workspace updates before the window is shown, as the application
+        /// does it, so that what is sent to the game can be counted.
+        live: bool,
+        /// What was sent to the game since it was last taken away.
+        sent: Vec<String>,
     }
 
     impl Painter {
@@ -823,8 +836,17 @@ mod tests {
             start(&mut bench.workspace);
             let stamp = Stamp::of_picture(&Sheet::new(""), 0, 0);
             bench.workspace.view.painting.brush = Some(Brush::Stamp(stamp));
-            let mut painter = Painter { bench, ui: Ui::new(Theme::default()) };
+            let mut painter =
+                Painter { bench, ui: Ui::new(Theme::default()), live: false, sent: Vec::new() };
             painter.frame(|_| {});
+            painter
+        }
+
+        /// The same, with a game that is connected, so that sends to it can be counted.
+        fn live(name: &str, side: &str) -> Painter {
+            let mut painter = Painter::new(name, side);
+            painter.live = true;
+            painter.bench.workspace.run.pretend_game();
             painter
         }
 
@@ -833,12 +855,25 @@ mod tests {
             let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
             let window = self.ui.begin(&controls, screen, Duration::from_millis(16));
             input(&mut self.ui.input);
+            if self.live {
+                // As the application does it: the workspace updates first.
+                self.bench.workspace.update(Duration::from_millis(16), |_| Inputs::default());
+            }
             let mut themes = ThemeFiles::built_in();
             let mut plugins = Plugins::default();
             let mut around = Around { themes: &mut themes, plugins: &mut plugins, recent: &[] };
             view::show(&mut self.bench.workspace, &mut self.ui, &controls, &mut around, window);
             self.ui.end();
             self.bench.workspace.update_stage();
+            if self.live {
+                // As if the game answered every question within the frame.
+                self.sent.extend(self.bench.workspace.run.take_sent_scenes());
+            }
+        }
+
+        /// What was sent to the game since the last call.
+        fn take_sent(&mut self) -> Vec<String> {
+            std::mem::take(&mut self.sent)
         }
 
         /// A place in the window, seen from the middle of the scene.
@@ -1126,5 +1161,159 @@ mod tests {
             painter.release([120.0, 120.0]);
             assert_eq!(painter.painted(), 0);
         }
+    }
+
+    /// A stroke changes the document with every step, but the game is sent the whole
+    /// scene only once, when the stroke ends.
+    #[test]
+    fn a_stroke_sends_the_scene_once_when_it_ends() {
+        let mut painter = Painter::live("paint-send-once", "1");
+        painter.press([0.0, 0.0], false, false);
+        assert!(painter.take_sent().is_empty(), "the press is not sent yet");
+        for step in 1..8 {
+            painter.drag([step as f32 * 30.0, 0.0], false);
+            assert!(painter.take_sent().is_empty(), "step {step} is not sent yet");
+        }
+        assert!(painter.painted() > 1, "the stroke did paint");
+        painter.release([210.0, 0.0]);
+        // The send follows in the next frame, once the release has been shown.
+        painter.frame(|_| {});
+        let sent = painter.take_sent();
+        assert_eq!(sent.len(), 1, "one send when the button is let go of");
+        let workspace = &painter.bench.workspace;
+        let expected = workspace.scene_to_play(workspace.run.chosen_before());
+        assert_eq!(sent[0], expected, "the game gets the map as the document has it");
+
+        // A second stroke is one send again, and not one for every step.
+        painter.press([0.0, 100.0], false, false);
+        painter.drag([100.0, 100.0], false);
+        assert!(painter.take_sent().is_empty(), "nothing is sent while it goes on");
+        painter.release([100.0, 100.0]);
+        // The send follows in the next frame, once the release has been shown.
+        painter.frame(|_| {});
+        assert_eq!(painter.take_sent().len(), 1, "one send for the second stroke too");
+    }
+
+    /// Giving a stroke up puts the document back as it was, so there is nothing new
+    /// to send, and the game never saw the stroke.
+    #[test]
+    fn giving_a_stroke_up_sends_nothing() {
+        let mut painter = Painter::live("paint-send-cancel", "1");
+        // A first stroke brings the game up to date, so that only the next ones count.
+        painter.press([0.0, 0.0], false, false);
+        painter.release([0.0, 0.0]);
+        // The send follows in the next frame, once the release has been shown.
+        painter.frame(|_| {});
+        assert_eq!(painter.take_sent().len(), 1, "the first stroke is sent once");
+        let painted = painter.painted();
+
+        for action in [Action::SelectNothing, Action::Undo] {
+            painter.press([0.0, 200.0], false, false);
+            painter.drag([200.0, 200.0], false);
+            assert!(painter.take_sent().is_empty(), "nothing is sent while the stroke goes on");
+            assert!(painter.painted() > painted, "the stroke did paint");
+            painter.perform(action);
+            painter.frame(|_| {});
+            painter.frame(|_| {});
+            assert!(painter.take_sent().is_empty(), "giving the stroke up sends nothing");
+            assert_eq!(painter.painted(), painted, "what was painted is put back");
+        }
+    }
+
+    /// Another tool ends the stroke and keeps what it painted, and that goes out once.
+    #[test]
+    fn another_tool_sends_what_was_painted_once() {
+        let mut painter = Painter::live("paint-send-tool", "1");
+        painter.press([0.0, 0.0], false, false);
+        painter.drag([200.0, 0.0], false);
+        assert!(painter.take_sent().is_empty(), "nothing is sent while the stroke goes on");
+        let painted = painter.painted();
+        assert!(painted > 1, "the stroke did paint");
+        painter.perform(Action::ToolSelect);
+        // The stroke ends only once the window is shown without the paint tool.
+        painter.frame(|_| {});
+        painter.frame(|_| {});
+        painter.frame(|_| {});
+        let sent = painter.take_sent();
+        assert_eq!(sent.len(), 1, "one send when the stroke ends");
+        let workspace = &painter.bench.workspace;
+        assert_eq!(sent[0], workspace.scene_to_play(workspace.run.chosen_before()));
+        assert_eq!(painter.painted(), painted, "what was painted stays");
+    }
+
+    /// A rectangle too large to paint while the mouse moves is painted on a thread of
+    /// its own, and goes out once it is done.
+    #[test]
+    fn a_large_rectangle_is_sent_once_it_is_painted() {
+        let mut painter = Painter::live("paint-send-large", "0.01");
+        // A first stroke brings the game up to date, so that only what follows counts.
+        painter.press([0.0, 0.0], false, false);
+        painter.release([0.0, 0.0]);
+        // The send follows in the next frame, once the release has been shown.
+        painter.frame(|_| {});
+        assert_eq!(painter.take_sent().len(), 1, "the first stroke is sent once");
+        choose_way(&mut painter.bench.workspace, Way::Rectangle);
+        painter.press([-200.0, -150.0], false, false);
+        painter.drag([200.0, 150.0], false);
+        assert!(painter.take_sent().is_empty(), "nothing is sent while it is dragged");
+        assert_eq!(painter.painted(), 1, "only its outline shows meanwhile");
+        painter.release([200.0, 150.0]);
+        assert!(painter.take_sent().is_empty(), "the outline alone changes nothing");
+        painter.wait();
+        // The window that tells how far it is closes in the frame that takes it over.
+        painter.frame(|_| {});
+        let sent = painter.take_sent();
+        assert_eq!(sent.len(), 1, "the painted rectangle goes out once");
+        let workspace = &painter.bench.workspace;
+        assert_eq!(sent[0], workspace.scene_to_play(workspace.run.chosen_before()));
+        assert!(painter.painted() > WHILE_MOVING as usize, "{}", painter.painted());
+    }
+
+    /// A brush stroke with small steps and then one step over WHILE_MOVING cells:
+    /// the large step is painted in a thread behind its window and consumes the
+    /// stroke mid-drag. Nothing is sent while the button is held, and what was
+    /// painted goes out once, after the threaded paint is over.
+    #[test]
+    fn a_mixed_brush_stroke_sends_once_the_threaded_paint_ends() {
+        let mut painter = Painter::live("paint-send-mixed", "0.001");
+        // A first stroke brings the game up to date, so that only what follows counts.
+        painter.press([0.0, 0.0], false, false);
+        painter.release([0.0, 0.0]);
+        // The send follows in the next frame, once the release has been shown.
+        painter.frame(|_| {});
+        assert_eq!(painter.take_sent().len(), 1, "the first stroke is sent once");
+        // Small steps with the button held paint, and nothing is sent.
+        let zoom = painter.bench.workspace.view.scene.zoom() as f32;
+        let px_per_cell = 0.001 * zoom;
+        let from = [100.0 * px_per_cell, 0.0];
+        painter.press(from, false, false);
+        painter.drag([from[0] + 3.0 * px_per_cell, 0.0], false);
+        painter.drag([from[0] + 6.0 * px_per_cell, 0.0], false);
+        assert!(painter.take_sent().is_empty(), "no small step is sent");
+        // One step over WHILE_MOVING cells goes to a thread behind its window and
+        // consumes the stroke mid-drag.
+        let to = [from[0] + (6.0 + 110_000.0) * px_per_cell, 0.0];
+        painter.drag(to, false);
+        assert!(
+            !painter.bench.workspace.view.dialogs.are_closed(),
+            "the large step is painted in a thread"
+        );
+        assert!(painter.take_sent().is_empty(), "the diversion sends nothing");
+        // The button is still held while the thread paints: still nothing is sent.
+        for _ in 0..3 {
+            let mouse = painter.at(to);
+            painter.frame(|input| (input.mouse, input.held) = (mouse, true));
+            assert!(painter.take_sent().is_empty(), "nothing is sent while the button is held");
+        }
+        painter.release(to);
+        assert!(painter.take_sent().is_empty(), "the release alone sends nothing");
+        painter.wait();
+        // The window that tells how far it is closes in the frame that takes it over.
+        painter.frame(|_| {});
+        let sent = painter.take_sent();
+        assert_eq!(sent.len(), 1, "what was painted goes out once");
+        let workspace = &painter.bench.workspace;
+        assert_eq!(sent[0], workspace.scene_to_play(workspace.run.chosen_before()));
+        assert!(painter.painted() > WHILE_MOVING as usize, "{}", painter.painted());
     }
 }

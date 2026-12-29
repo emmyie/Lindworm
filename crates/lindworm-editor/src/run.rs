@@ -1,6 +1,8 @@
 //! A run of the game: started, frozen, rewound, and repeated with new code or a
 //! new scene.
 
+#[cfg(test)]
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -142,6 +144,10 @@ pub struct Run {
 
     /// The run must be repeated, because its scene or its program changed.
     must_repeat: bool,
+    /// Repeating is held back while a paint stroke goes on. What would be sent is
+    /// the scene from before the stroke anyway; what was painted goes out once,
+    /// when the stroke ends.
+    hold_repeat: bool,
     /// The scene changed, and [`Run::change_scene`] brings it once the game can take it.
     /// Until then the run stands still.
     awaits_scene: bool,
@@ -177,6 +183,10 @@ pub struct Run {
     is_after_loss: bool,
     /// Why there is no game, if it ended by itself.
     failure: Option<String>,
+    /// The scenes of the runs that were sent, for tests that count them. Without a
+    /// game they would be dropped unseen.
+    #[cfg(test)]
+    sent_scenes: RefCell<Vec<String>>,
 }
 
 impl Run {
@@ -211,6 +221,7 @@ impl Run {
             window: None,
             is_slow: false,
             must_repeat: false,
+            hold_repeat: false,
             awaits_scene: false,
             must_show: false,
             open_questions: 0,
@@ -233,6 +244,8 @@ impl Run {
             output: Vec::new(),
             is_after_loss: false,
             failure: None,
+            #[cfg(test)]
+            sent_scenes: RefCell::new(Vec::new()),
         }
     }
 
@@ -670,9 +683,32 @@ impl Run {
         self.awaits_scene = true;
     }
 
+    /// Holds back repeating the run while `hold` is true, as during a paint stroke.
+    /// What would be sent is the scene from before the stroke anyway; what was
+    /// painted goes out once when the stroke ends.
+    pub fn hold_repeats(&mut self, hold: bool) {
+        self.hold_repeat = hold;
+    }
+
     /// Whether the scene should be brought now.
     pub fn wants_scene(&self) -> bool {
         self.awaits_scene && self.open_questions == 0
+    }
+
+    /// Makes the run look like a game that is connected and frozen. There is no
+    /// process, so what is sent is only kept for [`Run::take_sent_scenes`].
+    #[cfg(test)]
+    pub fn pretend_game(&mut self) {
+        self.is_ready = true;
+        self.show_moment(Moment::default());
+    }
+
+    /// The scenes of the runs that were sent since the last call. The next questions
+    /// go out at once, as if the game had answered everything.
+    #[cfg(test)]
+    pub fn take_sent_scenes(&mut self) -> Vec<String> {
+        self.open_questions = 0;
+        std::mem::take(&mut *self.sent_scenes.borrow_mut())
     }
 
     fn translate_inputs(&mut self, actions: &Actions) {
@@ -724,6 +760,12 @@ impl Run {
     }
 
     fn send(&self, message: ToGame) {
+        #[cfg(test)]
+        {
+            if let ToGame::Run { scene, .. } = &message {
+                self.sent_scenes.borrow_mut().push(scene.clone());
+            }
+        }
         if let Some(process) = &self.process {
             process.send(message);
         }
@@ -774,8 +816,10 @@ impl Run {
         }
         self.tell_window(window);
         if self.must_repeat || self.awaits_scene {
-            // One at a time, because every step of a drag changes the scene.
-            if self.open_questions == 0 && !self.awaits_scene {
+            // One at a time, because every step of a drag changes the scene. While a
+            // stroke goes on, repeating is held back, and what was painted goes out
+            // once when the stroke ends.
+            if self.open_questions == 0 && !self.awaits_scene && !self.hold_repeat {
                 self.repeat();
             }
         } else if self.phase == Phase::Running {

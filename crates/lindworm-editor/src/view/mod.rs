@@ -203,6 +203,19 @@ impl ViewState {
         self.scene.menu_place()
     }
 
+    /// Whether a paint stroke goes on right now. While it does, the game is sent the
+    /// scene once when the stroke ends, and not with every step of it.
+    pub fn is_stroking(&self) -> bool {
+        self.painting.is_stroking()
+    }
+
+    /// Whether paint work goes on right now: a stroke, or a large step painted in a
+    /// thread behind its window, which consumes the stroke mid-drag. While it does,
+    /// the game is sent the scene once when the work ends, and not meanwhile.
+    pub fn is_painting(&self) -> bool {
+        self.is_stroking() || self.dialogs.shows_painting()
+    }
+
     pub fn show_timeline(&mut self) {
         self.bottom_tab = bottom::BottomTab::Timeline;
     }

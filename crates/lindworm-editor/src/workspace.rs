@@ -207,6 +207,9 @@ pub struct Workspace {
     pub looking: Option<Behind<OnDisk>>,
     /// While the mouse is held, something may be dragged or painted.
     pub is_mouse_held: bool,
+    /// The document holds what a paint stroke changed, but the game has not seen it
+    /// yet, because the stroke was going on. It goes out once when the stroke ends.
+    paint_unsent: bool,
     /// The components of the blocks, for when there is no game yet.
     blocks: Vec<ComponentInfo>,
     pub screen: Screen,
@@ -295,6 +298,7 @@ impl Workspace {
             refreshed: Instant::now(),
             looking: None,
             is_mouse_held: false,
+            paint_unsent: false,
             screen: Screen::Scene,
             focus: Focus::Panels,
             tool: Tool::Select,
@@ -448,6 +452,15 @@ impl Workspace {
     pub fn update(&mut self, elapsed: Duration, input: impl Fn(&KeyReader) -> Inputs) {
         self.holds_complaint = false;
         self.update_stage();
+        // A stroke that has ended leaves the game with the scene from before it. What
+        // was painted goes out once now, on every way a stroke can end, so that the
+        // game and the document cannot diverge. While a large step is painted in a
+        // thread behind its window, the wait goes on, even though that step consumed
+        // the stroke mid-drag.
+        if self.paint_unsent && !self.view.is_painting() && !self.builder.is_behind() {
+            self.paint_unsent = false;
+            self.show_changes_in_game();
+        }
         self.let_particles_flow(elapsed);
         let was_behind = self.builder.is_behind();
         if let Some(program) = self.builder.update() {
@@ -476,6 +489,11 @@ impl Workspace {
         }
         self.look_at_browse();
         self.bring_scene();
+        // While paint work goes on, repeating is held back: the scene would be the
+        // one from before it, and what was painted goes out once when it ends. The
+        // hold goes on while what was painted waits for the builder, so that no
+        // older scene is repeated first.
+        self.run.hold_repeats(self.view.is_painting() || self.paint_unsent);
         let keys = &mut self.keys;
         self.run.update(elapsed, self.view.game_window, || {
             let input = input(keys);
@@ -696,6 +714,9 @@ impl Workspace {
     /// long for a large map. `before` is the revision of the document before it was painted.
     /// Where this is not possible, [`Workspace::update_stage`] builds the stage as ever.
     pub fn show_painted(&mut self, before: u64, map: u32, cells: &Cells) {
+        // What was painted has not been sent to the game. It goes out once, when the
+        // paint work ends, so that no step of it and no older scene goes out first.
+        self.paint_unsent = true;
         let is_shown = self.staged.0 == before && self.staged.1 == self.document.name();
         if !is_shown || !self.stage.repaint(map, cells) {
             return;
@@ -802,13 +823,30 @@ impl Workspace {
             self.know_actions();
         } else if !self.builder.is_behind() {
             self.know_actions();
-            // Writing all scenes takes long in a large project, so that it is only done when
-            // the game can take them, and not for every step of a drag.
-            self.run.expect_scene();
+            if self.view.is_painting() {
+                // The game keeps the scene from before the paint work. Writing all
+                // scenes takes long in a large project, so what was painted goes out
+                // once, when the work ends, and not with every step of it.
+                self.paint_unsent = true;
+            } else {
+                // Writing all scenes takes long in a large project, so that it is only
+                // done when the game can take them.
+                self.run.expect_scene();
+            }
+        } else if self.view.is_painting() {
+            // The builder is behind, so nothing can go out now. Remember that what was
+            // painted has not been sent, so that waiting for the builder does not let
+            // an older scene out first.
+            self.paint_unsent = true;
         }
     }
 
     fn bring_scene(&mut self) {
+        // While paint work goes on, the game keeps the scene from before it, even if
+        // something from before it is still waiting to be sent.
+        if self.view.is_painting() {
+            return;
+        }
         if self.run.wants_scene() {
             let scene = self.scene_to_play(self.run.chosen_before());
             self.run.change_scene(scene, &self.document.all().actions);
