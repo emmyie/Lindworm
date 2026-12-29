@@ -459,6 +459,8 @@ mod tests {
         assert_eq!(held(&little), 1, "only the two keys are left");
     }
 
+    // Wasm cannot catch a panic, so this test does not run there.
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_panicking_work_is_not_left_quiet() {
         let panicked = panic::catch_unwind(|| {
