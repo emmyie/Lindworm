@@ -209,7 +209,8 @@ fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) -> R
     let mut made: Vec<(u32, Seen)> = Vec::new();
     for sim in ticks {
         let is_it = |seen: &Seen| (seen.tick, seen.window) == (sim.tick(), window);
-        if !seen.iter().any(is_it) {
+        let is_made = |made: &(u32, Seen)| (made.0, made.1.window) == (sim.tick(), window);
+        if !seen.iter().any(is_it) && !made.iter().any(is_made) {
             made.push((sim.tick(), pictured(sim, window)?));
         }
     }
@@ -218,6 +219,11 @@ fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) -> R
     let mut made = made.into_iter();
     for sim in ticks {
         let is_it = |seen: &Seen| (seen.tick, seen.window) == (sim.tick(), window);
+        // Two sims of the same tick keep the one picture between them.
+        if let Some(place) = seen.iter().position(is_it) {
+            seen.push(seen[place].clone());
+            continue;
+        }
         match old.iter().position(is_it) {
             Some(place) => seen.push(old.remove(place)),
             None => {
@@ -618,6 +624,8 @@ mod tests {
         next.step(&[Pad::default()]);
         let mut seen = Vec::new();
         look(&mut seen, [&start, &start], 100).expect("a picture");
+        // One picture is made for two sims of the same tick, and kept for both.
+        assert_eq!(seen[0].number, seen[1].number);
         look(&mut seen, [&start, &next], 100).expect("a picture");
         let shown = |seen: &[Seen]| seen.iter().map(|it| (it.tick, it.window)).collect::<Vec<_>>();
         assert_eq!(shown(&seen), [(0, 100), (1, 100)]);
@@ -635,5 +643,9 @@ mod tests {
         look(&mut seen, [&next, &last], 200).expect("a picture");
         assert!(!is_marked(&seen[0]), "a window of another shape shows something else");
         assert_eq!(shown(&seen), [(1, 200), (2, 200)]);
+        // Two sims of one tick share the picture that there is, and none is made anew.
+        look(&mut seen, [&last, &last], 200).expect("a picture");
+        assert_eq!(shown(&seen), [(2, 200), (2, 200)]);
+        assert_eq!(seen[0].number, seen[1].number);
     }
 }

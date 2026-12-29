@@ -112,7 +112,10 @@ impl Job {
             let line = line.map_err(failed)?;
             let text = String::from_utf8_lossy(&line);
             if let Some(krate) = text.trim_start().strip_prefix("Compiling ") {
-                self.say(format!("Building {}", krate.split(' ').next().unwrap_or(krate)));
+                self.say(format!(
+                    "Building {}",
+                    krate.split(' ').next().expect("a split yields a first word")
+                ));
             }
             messages.extend(line);
             messages.push(b'\n');

@@ -37,7 +37,9 @@ impl Workspace {
         };
         let numbered = (2..).map(|number| format!("{first}_{number}"));
         let mut names = std::iter::once(first.to_owned()).chain(numbered);
-        let name = names.find(|name| self.actions().get(name).is_none()).unwrap_or_default();
+        let name = names
+            .find(|name| self.actions().get(name).is_none())
+            .expect("the search only ends with a name");
         let mut actions = self.actions().clone();
         actions.0.push(Action { name: name.clone(), kind, bindings, second: Vec::new() });
         self.set_actions("Add action", actions);
@@ -164,7 +166,7 @@ impl Workspace {
 fn renamed_in(text: &str, old: &str, new: &str) -> String {
     let start = format!("{{{old}");
     let mut parts = text.split(&start);
-    let mut renamed = parts.next().unwrap_or_default().to_owned();
+    let mut renamed = parts.next().expect("a split always yields a first part").to_owned();
     for part in parts {
         // What is left before the closing brace is nothing, or the number of a player.
         let is_key = part.split_once('}').is_some_and(|(rest, _)| {

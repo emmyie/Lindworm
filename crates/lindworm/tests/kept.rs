@@ -70,9 +70,9 @@ fn walk(ticks: u32) -> String {
 #[test]
 fn a_crash_comes_at_the_same_tick() {
     let run = kept_run::<World>(&walk(100), &scenes().actions).unwrap();
-    // 3 units at 6 per second take half a second. The rounding can cost a tick.
+    // 3 units at 6 per second take half a second, so the crash is at tick 90 exactly.
     let crash = play(&run).unwrap_err().to_string();
-    assert!(crash.contains("at tick 89") || crash.contains("at tick 90"), "{crash}");
+    assert!(crash.contains("at tick 90"), "{crash}");
     assert!(crash.contains("it fell off"), "{crash}");
 }
 

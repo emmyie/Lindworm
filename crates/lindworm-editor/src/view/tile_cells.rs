@@ -114,7 +114,7 @@ impl CellArea {
             cross(point, along) / cross(start, along)
         };
         let sides = self.sides().into_iter().map(|(ends, place)| (reach(ends), place));
-        let (reach, place) = sides.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default();
+        let (reach, place) = sides.max_by(|a, b| a.0.total_cmp(&b.0)).expect("a grid has sides");
         if reach < INNER { [0, 0] } else { place }
     }
 

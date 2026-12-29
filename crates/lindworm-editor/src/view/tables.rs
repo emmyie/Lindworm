@@ -8,7 +8,7 @@ use lindworm_world::{DataRow, DataTable};
 
 use super::dialogs::{Dialog, NewFile, NewKind};
 use super::inspector::{Edit, step, value_field};
-use super::{HEADER, focus_on_click};
+use super::{HEADER, entry, focus_on_click};
 use crate::names::{ComponentNames, title};
 use crate::tables::{from_sheet, to_sheet, value_of};
 use crate::workspace::{Focus, Screen, Workspace, check};
@@ -271,8 +271,6 @@ fn new_row(table: &str) -> DataRow {
 }
 
 fn show_more(workspace: &mut Workspace, ui: &mut Ui, menu: Id, button: Rect, info: &ComponentInfo) {
-    let entry =
-        |icon, text: &str| Entry { icon: Some(icon), text: text.into(), ..Entry::default() };
     let entries = [
         entry(Icon::Copy, "Copy all rows for a spreadsheet"),
         entry(Icon::Table, "Paste rows from a spreadsheet"),
@@ -496,8 +494,6 @@ fn show_name(
     let field = name_field(table, name);
     let renamed = ui.text_field(field, area.inset(2.0, 2.5), name, "Name").map(Done::Rename);
     let count = workspace.table(table).map_or(0, |table| table.rows.len());
-    let entry =
-        |icon, text: &str| Entry { icon: Some(icon), text: text.into(), ..Entry::default() };
     let entries = [
         entry(Icon::Plus, "Add a row below"),
         entry(Icon::Copy, "Duplicate"),

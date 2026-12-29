@@ -93,7 +93,7 @@ icons! {
     Power: "M12 2v10M18.4 6.6a9 9 0 1 1 -12.77 .04",
     PreviousEvent: "M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1 -3.029 1.715l-9.997 -5.998a2 2 0 0 1 -.003 -3.432zM3 20V4",
     Press: "M5 5H19A2 2 0 0 1 21 7V12A2 2 0 0 1 19 14H5A2 2 0 0 1 3 12V7A2 2 0 0 1 5 5ZM8 9.5h8M9 19h6",
-    Acoustics: "M4 10V14H7L11 18V6L7 10H4M14 9A4 4 0 0 1 14 15M17 6A8 8 0 0 1 17 18M20 3A12 12 0 0 1 20 21",
+    Acoustics: "M4 10V14H7L11 18V6L7 10H4M14 9A4 4 0 0 1 14 15M17 6A8 8 0 0 1 17 18M19 4A11 11 0 0 1 19 20",
     Rail: "M18 8L22 12L18 16M2 12H22M6 8L2 12L6 16",
     Ramp: "M3 20H21V5Z",
     Redo: "M15 14l5 -5l-5 -5M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13",
@@ -135,12 +135,18 @@ mod tests {
 
     #[test]
     fn every_icon_draws_something_inside_its_square() {
+        let mut cut_off = Vec::new();
         for icon in Icon::ALL {
             let pixels = crate::fonts::draw_icon(*icon, 48);
             let ink = pixels.iter().filter(|pixel| **pixel > 128).count();
             assert!(ink > 40, "{icon:?} is almost empty");
-            let edge = pixels[..48].iter().chain(&pixels[47 * 48..]);
-            assert!(edge.max() < Some(&128), "{icon:?} is cut off");
+            let rows = pixels[..48].iter().chain(&pixels[47 * 48..]);
+            let columns = pixels.iter().step_by(48).chain(pixels.iter().skip(47).step_by(48));
+            let edge = rows.chain(columns);
+            if edge.max() >= Some(&128) {
+                cut_off.push(format!("{icon:?}"));
+            }
         }
+        assert!(cut_off.is_empty(), "cut off: {cut_off:?}");
     }
 }

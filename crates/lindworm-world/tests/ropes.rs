@@ -16,12 +16,10 @@ lindworm::project! {
 
 fn run(world: &mut World, ticks: u32) {
     for number in world.tick..world.tick + ticks {
-        world.tick = number;
         for system in World::SYSTEMS {
             (system.run)(world, &Tick { number, inputs: &[Pad::default()] });
         }
     }
-    world.tick += 1;
 }
 
 fn object(world: &mut World, position: Vec2) -> EntityId {

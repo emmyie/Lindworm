@@ -109,7 +109,11 @@ fn read(
     let mut animations = BTreeMap::new();
     for entry in tiles {
         let Some(id) = whole(entry, "id").and_then(|id| i32::try_from(id).ok()) else { continue };
-        let class = [text(entry, "type"), text(entry, "class")].concat();
+        let class = [text(entry, "type"), text(entry, "class")]
+            .into_iter()
+            .find(|class| !class.is_empty())
+            .unwrap_or_default()
+            .to_owned();
         if !class.is_empty() {
             classes.insert(id, class);
         }

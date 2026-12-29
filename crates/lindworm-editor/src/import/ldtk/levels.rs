@@ -140,7 +140,7 @@ impl Reading {
         let pivot = ["tilePivotX", "tilePivotY"]
             .map(|key| layer.and_then(|layer| number(layer, key)).unwrap_or(0.0));
         let tile = self.definition("tilesets", tileset).and_then(|set| whole(set, "tileGridSize"));
-        let out = (tile.unwrap_or(at.grid) - at.grid) as f64;
+        let out = (tile.unwrap_or(at.grid).saturating_sub(at.grid)) as f64;
         let used = (
             tileset,
             at.grid,

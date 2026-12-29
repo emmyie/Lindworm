@@ -362,7 +362,6 @@ fn crowd(cores: u32) -> (Vec<u64>, u32) {
     }
     let hashes = (0..900).map(|_| {
         run(&mut world, 1);
-        world.tick += 1;
         let mut hasher = StateHasher::new();
         world.hash_into(&mut hasher);
         hasher.finish()
@@ -403,7 +402,6 @@ fn a_world_that_is_rebuilt_in_the_middle_of_a_way_goes_on_the_same() {
     for tick in 0..300 {
         for world in [&mut world, &mut other] {
             run(world, 1);
-            world.tick += 1;
         }
         assert_eq!(hash(&world), hash(&other), "{tick} ticks after it was rebuilt");
     }

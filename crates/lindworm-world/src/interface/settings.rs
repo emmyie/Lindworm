@@ -41,7 +41,7 @@ fn write(settings: &mut Settings, sounds: &mut Sounds, (sets, name): (Sets, &str
         Sets::Nothing | Sets::Language => {}
         Sets::Volume => sounds.set_volume(if name.is_empty() { "all" } else { name }, value),
         Sets::FullScreen => settings.full_screen = is_on,
-        Sets::Resolution => settings.resolution = value.floor().max(0),
+        Sets::Resolution => settings.resolution = value.floor().clamp(0, i16::MAX.into()),
         Sets::Vsync => settings.vsync = is_on,
         Sets::FpsCap => settings.fps_cap = value.floor().clamp(0, Settings::MOST_FPS),
         Sets::SmoothEdges => settings.smooth_edges = is_on,

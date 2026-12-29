@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use lindworm_app::FrameTimes;
 use lindworm_link::{DrawnLook, Moment, Work};
+use lindworm_world::TICKS_PER_SECOND;
 
 use crate::run::Run;
 
@@ -23,7 +24,7 @@ const SLOWEST: usize = 5;
 
 /// From where on a time is yellow, and from where on it is red, in milliseconds. A tick of the
 /// rules lasts 16.7.
-pub const RULES: [f32; 2] = [8.0, 1000.0 / 60.0];
+pub const RULES: [f32; 2] = [8.0, 1000.0 / TICKS_PER_SECOND as f32];
 const PICTURE: [f32; 2] = [4.0, 8.0];
 /// Leaves room for a screen that is not quite even.
 const FRAME: [f32; 2] = [18.0, 33.4];

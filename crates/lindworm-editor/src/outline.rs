@@ -48,7 +48,7 @@ fn least_corner(points: &[At]) -> usize {
         cross(way(before, points[place]), way(before, after)).abs()
     };
     let least = (0..count).min_by(|a, b| cut_off(*a).total_cmp(&cut_off(*b)));
-    least.unwrap_or_default()
+    least.expect("a form has at least three corners")
 }
 
 /// Makes sides exactly level or upright that are so but for one `pixel`, outward. What

@@ -30,10 +30,6 @@ pub fn update(world: &mut World) {
 }
 "#;
 
-fn held(button: Button) -> Inputs {
-    hold(button)
-}
-
 /// Like [`Bench::wait_for`], for a game that is meant to be lost.
 fn wait_even_if_lost(bench: &mut Bench, what: &str, is_done: impl Fn(&Workspace) -> bool) {
     let start = Instant::now();
@@ -47,7 +43,7 @@ fn wait_even_if_lost(bench: &mut Bench, what: &str, is_done: impl Fn(&Workspace)
 
 /// Lets the game end by itself, and waits for the next one.
 fn lose_it(bench: &mut Bench) {
-    bench.input = held(Button::Right);
+    bench.input = hold(Button::Right);
     wait_even_if_lost(bench, "the loss", |workspace| workspace.run.failure().is_some());
     bench.input = Inputs::default();
     wait_even_if_lost(bench, "another game", |workspace| workspace.run.is_settled());
@@ -84,7 +80,7 @@ fn a_lost_game_does_not_stop_the_editor() {
     // It hangs, and the run is stopped before that is noticed.
     bench.perform(Action::PlayOrStop);
     bench.wait_for("some ticks", |workspace| workspace.run.ticks().1 >= 5);
-    bench.input = held(Button::Left);
+    bench.input = hold(Button::Left);
     for _ in 0..3 {
         bench.frame(FRAME);
     }
@@ -99,7 +95,7 @@ fn a_lost_game_does_not_stop_the_editor() {
 
     // It prints faster than the editor reads, and is noticed all the same.
     let last = bench.workspace.run.ticks().1;
-    bench.input = held(Button::Down);
+    bench.input = hold(Button::Down);
     wait_even_if_lost(&mut bench, "the flood", |workspace| workspace.run.failure().is_some());
     bench.input = Inputs::default();
     wait_even_if_lost(&mut bench, "another game", |workspace| workspace.run.is_settled());

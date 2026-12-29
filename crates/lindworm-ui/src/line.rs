@@ -80,7 +80,7 @@ impl Line {
     pub fn byte_at(&self, text: &str, distance: f32) -> usize {
         let places = text.char_indices().map(|(byte, _)| byte).chain([text.len()]);
         let off_by = |byte: &usize| (self.position_of(*byte) - distance).abs();
-        places.min_by(|a, b| off_by(a).total_cmp(&off_by(b))).unwrap_or(0)
+        places.min_by(|a, b| off_by(a).total_cmp(&off_by(b))).expect("there is always a byte place")
     }
 
     /// Makes the last space as wide as a tab in its place.

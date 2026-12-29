@@ -607,7 +607,7 @@ mod grid {
 
     pub fn serialize<S: Serializer>(grid: &Grid, serializer: S) -> Result<S::Ok, S::Error> {
         let place = Grid::ALL.iter().position(|other| other == grid);
-        serializer.serialize_u8(place.unwrap_or(0) as u8)
+        serializer.serialize_u8(place.expect("every grid is in ALL") as u8)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Grid, D::Error> {

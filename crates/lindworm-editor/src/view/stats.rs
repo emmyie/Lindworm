@@ -2,6 +2,7 @@
 
 use lindworm_draw::Color;
 use lindworm_ui::{Rect, Style, Ui};
+use lindworm_world::TICKS_PER_SECOND;
 
 use crate::stats::{GRAPH, Line, Stats, Worry};
 
@@ -86,7 +87,7 @@ fn show_graph(stats: &Stats, ui: &mut Ui, area: Rect) {
         left += width;
     }
     // Where a frame takes as long as a tick of the rules.
-    let line = area.bottom() - height(1000.0 / 60.0);
+    let line = area.bottom() - height(1000.0 / TICKS_PER_SECOND as f32);
     ui.fill(Rect::new(area.left, line, area.width, 1.0), TEXT.opacity(0.35));
 }
 

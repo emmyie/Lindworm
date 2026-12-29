@@ -6,7 +6,7 @@ use lindworm_world::MAIN;
 
 use super::dialogs::{Dialog, NewFile, NewKind};
 use super::tree::went_far;
-use super::{HEADER, Search, focus_on_click, show_file};
+use super::{HEADER, Search, entry, focus_on_click, show_file};
 use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
@@ -145,10 +145,6 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         }
     }
     show_menu(workspace, ui);
-}
-
-fn entry(icon: Icon, text: &str) -> Entry {
-    Entry { icon: Some(icon), text: text.to_owned(), ..Entry::default() }
 }
 
 /// The folder of the marked file, or `src`.

@@ -3,9 +3,8 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
-use std::time::Duration;
 
 /// What the thread of the work and the window both see.
 #[derive(Clone, Default)]
@@ -49,14 +48,10 @@ impl<T> Behind<T> {
     /// What came out, if the work is over. There is nothing in it if the work was
     /// stopped, or stopped unexpectedly.
     pub fn result(&self) -> Option<Option<T>> {
-        self.wait(Duration::ZERO)
-    }
-
-    pub fn wait(&self, longest: Duration) -> Option<Option<T>> {
-        match self.result.recv_timeout(longest) {
+        match self.result.try_recv() {
             Ok(result) => Some(result),
-            Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => Some(None),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
         }
     }
 
@@ -74,6 +69,8 @@ impl<T> Drop for Behind<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]

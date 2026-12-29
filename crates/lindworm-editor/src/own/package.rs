@@ -202,7 +202,7 @@ pub fn build(places: &Places, editor: &Path, job: &Job) -> Result<(), String> {
 
     // Windows does not replace a program that runs, so every one gets a new place.
     let is_free = |number: &u32| !program(&places.build, *number).exists();
-    let number = (1..).find(is_free).unwrap_or_default();
+    let number = (1..).find(is_free).expect("the search only ends with a number");
     let goal = program(&places.build, number);
     let copied = fs::create_dir_all(goal.parent().unwrap_or(&goal))
         .and_then(|()| fs::copy(&made, &goal).map(drop));

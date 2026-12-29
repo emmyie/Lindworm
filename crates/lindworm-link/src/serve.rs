@@ -13,7 +13,7 @@ use lindworm_world::{
 };
 
 use crate::clock::{RuleClock, nanos};
-use crate::describe::{exact_point, settings, soundscape, wish};
+use crate::describe::{describe_tables, exact_point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
 use crate::listed::{Listed, Listing};
 use crate::maps::Maps;
@@ -21,7 +21,7 @@ use crate::process::VERSION;
 use crate::{
     BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named, Rows,
     Scenery, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work, describe,
-    describe_tables, picture,
+    picture,
 };
 
 /// How often the editor hears that the game still works on a long answer.

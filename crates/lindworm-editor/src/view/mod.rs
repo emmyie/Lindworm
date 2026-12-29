@@ -440,6 +440,11 @@ fn focus_on_click(workspace: &mut Workspace, ui: &Ui, area: Rect, focus: Focus) 
     }
 }
 
+/// A row of a menu: an icon and a text.
+fn entry(icon: Icon, text: &str) -> Entry {
+    Entry { icon: Some(icon), text: text.to_owned(), ..Entry::default() }
+}
+
 fn entry_for(workspace: &Workspace, info: &ActionInfo) -> Entry {
     let is_on = actions::is_on(workspace, info.action);
     Entry {

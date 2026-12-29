@@ -130,7 +130,7 @@ impl ThemeFiles {
     fn free_name(&self, wanted: &str) -> String {
         let numbered = (2..).map(|number| format!("{wanted} {number}"));
         let mut names = std::iter::once(wanted.to_owned()).chain(numbered);
-        names.find(|name| !self.is_taken(name)).unwrap_or_default()
+        names.find(|name| !self.is_taken(name)).expect("the search only ends with a name")
     }
 
     /// Some systems do not tell large and small letters in the names of files apart.

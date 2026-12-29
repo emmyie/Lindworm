@@ -292,7 +292,7 @@ impl ActionInfo {
     /// One of the editor itself, and not of a plugin.
     pub fn of(action: Action) -> &'static ActionInfo {
         let found = ACTIONS.iter().find(|info| info.action == action);
-        found.unwrap_or(&ACTIONS[0])
+        found.expect("every action is in the list")
     }
 }
 

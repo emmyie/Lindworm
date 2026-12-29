@@ -20,6 +20,7 @@ pub(crate) struct Running<W: Project> {
 }
 
 /// How a tick looks in a window of this shape.
+#[derive(Clone)]
 pub(crate) struct Seen {
     /// Another one each time a tick is looked at.
     pub(crate) number: u64,
