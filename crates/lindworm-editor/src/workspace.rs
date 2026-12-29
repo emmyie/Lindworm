@@ -1089,9 +1089,7 @@ impl Workspace {
         }
         let elsewhere = self.code_files.iter().filter(|file| **file != here.name);
         place(&here.name, here.edit.text(), name).or_else(|| {
-            elsewhere
-                .into_iter()
-                .find_map(|file| place(file, &self.code_text(file)?, name))
+            elsewhere.into_iter().find_map(|file| place(file, &self.code_text(file)?, name))
         })
     }
 

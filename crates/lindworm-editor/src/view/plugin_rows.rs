@@ -44,9 +44,7 @@ pub fn show_setting(
             match ui.number_field(id, field, NumberField { text: &now, part, ..Default::default() })
             {
                 Some(NumberEdit::Typed(typed)) => Some(typed),
-                Some(NumberEdit::Part(part)) => {
-                    Some(rounded(least + part * span, span))
-                }
+                Some(NumberEdit::Part(part)) => Some(rounded(least + part * span, span)),
                 Some(NumberEdit::Steps(steps)) => {
                     let step = span / 100.0;
                     Some(rounded(number + steps as f32 * step, span))

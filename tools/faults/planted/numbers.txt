@@ -25,9 +25,9 @@ Reading a number rounds down
 test: -p lindworm-sim --lib fx::tests::printed_numbers_read_back_exactly
 @ crates/lindworm-sim/src/fx.rs
 <<<
-        let raw = (whole << 16) + ((fraction << 16) + 99_999) / 100_000;
+        let up = ((fraction << 16) + 99_999) / 100_000 - down;
 ---
-        let raw = (whole << 16) + (fraction << 16) / 100_000;
+        let up = 0;
 >>>
 
 === physics-numbers-lose-rounding-on-the-way-back

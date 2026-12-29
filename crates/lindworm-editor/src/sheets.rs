@@ -163,9 +163,8 @@ impl Workspace {
             }
             (after != before).then_some(after)
         };
-        let is_changed = |file: &&String| {
-            self.code_text(file).is_some_and(|text| rename(&text).is_some())
-        };
+        let is_changed =
+            |file: &&String| self.code_text(file).is_some_and(|text| rename(&text).is_some());
         let files: Vec<String> = self.code_files.iter().filter(is_changed).cloned().collect();
         if files.is_empty() {
             return Ok(Vec::new());

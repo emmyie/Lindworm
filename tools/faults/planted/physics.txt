@@ -181,7 +181,7 @@ The push of a hinge is not kept for the next tick
 test: -p lindworm-world --test physics runs_repeat_exactly
 @ crates/lindworm-world/src/physics/tick.rs
 <<<
-            hold.push = pin.push;
+            hold.push = push;
 ---
             hold.push = Fine2::ZERO;
 >>>

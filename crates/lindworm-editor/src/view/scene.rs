@@ -206,10 +206,7 @@ impl SceneView {
         let coarse = tens.flat_map(|ten| [ten, ten * 2.0, ten * 5.0]);
         let steps = [0.1, 0.25, 0.5].into_iter().chain(coarse);
         // Bound the search: a zoom that is not positive and finite would otherwise search forever.
-        steps
-            .take(64)
-            .find(|step| step * self.zoom >= 12.0)
-            .unwrap_or(1e12)
+        steps.take(64).find(|step| step * self.zoom >= 12.0).unwrap_or(1e12)
     }
 
     pub fn to_world(&self, area: Rect, point: [f32; 2]) -> At {

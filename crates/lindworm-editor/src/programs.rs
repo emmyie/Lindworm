@@ -36,11 +36,7 @@ fn find_in(name: &str, mut folders: impl Iterator<Item = PathBuf>) -> Option<Pat
     let current = env::current_dir().ok();
     folders.find_map(|folder| {
         // A relative entry, including an empty one, starts at the current folder.
-        let folder = if folder.is_absolute() {
-            folder
-        } else {
-            current.as_ref()?.join(&folder)
-        };
+        let folder = if folder.is_absolute() { folder } else { current.as_ref()?.join(&folder) };
         let program = folder.join(&file);
         program.is_file().then_some(program)
     })

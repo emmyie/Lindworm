@@ -416,8 +416,7 @@ fn with_path(
     for line in cargo.split_inclusive('\n') {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            let section =
-                trimmed.trim_start_matches('[').split(']').next().unwrap_or("").trim();
+            let section = trimmed.trim_start_matches('[').split(']').next().unwrap_or("").trim();
             in_dependencies = section.ends_with("dependencies");
             correct.push_str(line);
             continue;

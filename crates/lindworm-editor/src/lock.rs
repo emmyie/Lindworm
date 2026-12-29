@@ -34,7 +34,8 @@ impl Lock {
         }
         let file =
             File::options().write(true).create(true).truncate(false).open(folder.join("lock"));
-        let file = file.map_err(|error| format!("Cannot open the lock in {}: {error}", folder.display()))?;
+        let file =
+            file.map_err(|error| format!("Cannot open the lock in {}: {error}", folder.display()))?;
         match file.try_lock() {
             Ok(()) => Ok(Lock { file: Some(file) }),
             Err(TryLockError::WouldBlock) => {
