@@ -20,7 +20,7 @@ lindworm-ui.workspace = true
 lindworm-world.workspace = true
 miniz_oxide = "0.9"
 png = "0.18.1"
-quick-xml = "0.41"
+quick-xml = "0.43"
 rfd = "0.18.0"
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
